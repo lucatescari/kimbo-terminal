@@ -454,6 +454,7 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
 fn sync_hooks(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     if let Some(installer) = shared::installer(cx) {
         installer.note_prefs(shared::ClaudePrefs::of(&settings::current(cx).prefs));
+        installer.ask_sync();
     }
     run_hooks(state, view, cx, None, |installer| installer.sync_hooks());
 }
@@ -467,17 +468,9 @@ fn hooks_action(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     } else {
         "Installing\u{2026}"
     };
-    let verb = match action {
-        "Uninstall" => "uninstall",
-        "Reinstall" => "reinstall",
-        _ => "install",
-    };
+    let asked = shared::installer(cx).map_or(0, |installer| installer.syncs_asked());
     run_hooks(state, view, cx, Some(busy), move |installer| {
-        if uninstall {
-            installer.uninstall_hooks().map_err(|e| (verb, e))
-        } else {
-            installer.install_hooks().map(|_| ()).map_err(|e| (verb, e))
-        }
+        installer.press_hooks_button(uninstall, asked)
     });
 }
 

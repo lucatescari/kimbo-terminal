@@ -222,6 +222,40 @@ async fn image_loads_and_failed_image_drops(cx: &mut TestAppContext) {
     );
 }
 
+/// The notes come from the network: only a web address may open.
+#[gpui::test]
+async fn only_https_links_open(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    // The link fills its lines, so one click down the entry hits it.
+    let entry = |url: &str| format!("## 1.0.0\n- [{}]({url})\n", "Read more ".repeat(12));
+    let click = |vcx: &mut VisualTestContext, url: &str| {
+        show(vcx, handle, &entry(url), no_images());
+        let b = bounds(vcx, "whats-new-entry-0");
+        let mut at = point(b.left() + px(60.0), b.top());
+        while at.y < b.bottom() {
+            vcx.simulate_click(at, Modifiers::none());
+            at.y += px(6.0);
+        }
+        settle(vcx);
+        vcx.simulate_keystrokes("escape");
+        settle(vcx);
+    };
+    for url in [
+        "file:///System/Applications/Calculator.app",
+        "kimbo://open",
+        "smb://host/share",
+        "http://example.com/a",
+        "javascript:alert(1)",
+        "notes.html",
+    ] {
+        click(&mut vcx, url);
+        assert_eq!(cx.opened_url(), None, "{url} opened");
+    }
+    click(&mut vcx, "HTTPS://github.com/a");
+    assert_eq!(cx.opened_url().as_deref(), Some("HTTPS://github.com/a"));
+}
+
 #[path = "support/update_server.rs"]
 mod update_server;
 

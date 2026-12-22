@@ -109,6 +109,11 @@ if [[ "$DRY_RUN" -eq 0 && -f "$REPO_ROOT/.env" ]]; then
   set +a
   echo -e "${CYAN}Loaded secrets from .env${NC}"
 fi
+# Plain shell variables from here on, also when the caller exported them: no
+# build script, test or tool below needs the updater key. Step 10 hands the
+# password to the signer alone.
+export -n KIMBO_UPDATER_KEY KIMBO_UPDATER_KEY_PASSWORD \
+  TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 TMP=$(mktemp -d -t kimbo-release)
 DMG_STAGE=""
@@ -195,11 +200,12 @@ else
 echo -e "${CYAN}Running gates...${NC}"
 (
   cargo fmt --all --check
-  cargo clippy --workspace --all-targets -- -D warnings
-  cargo test --lib
+  # --locked: exactly the dependencies Cargo.lock names, or an error.
+  cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo test --locked --lib
   # Both run on gpui's headless test platform or as plain processes: no
   # window opens. The GUI targets are left out on purpose.
-  cargo test --test system_writes --test data_rule_script
+  cargo test --locked --test system_writes --test data_rule_script
   scripts/check-data-rule.sh
 )
 fi
@@ -297,7 +303,7 @@ fi
 
 # ---- Step 5: build --------------------------------------------------------
 echo -e "${CYAN}Building Kimbo, its Claude helpers and the signer...${NC}"
-cargo build --release -p kimbo -p kimbo-claude-statusline -p kimbo-claude-notify -p sign-update
+cargo build --locked --release -p kimbo -p kimbo-claude-statusline -p kimbo-claude-notify -p sign-update
 SIDECARS="$TMP/sidecars"
 mkdir -p "$SIDECARS"
 cp "$REPO_ROOT/target/release/kimbo-claude-statusline" "$REPO_ROOT/target/release/kimbo-claude-notify" "$SIDECARS/"
@@ -343,6 +349,13 @@ sign_file() {
   fi
   codesign "${args[@]}" "$path"
 }
+
+# Nothing since step 1 may have changed the source this build is named after.
+if [[ "$DRY_RUN" -eq 0 && -n "$(git status --porcelain)" ]]; then
+  echo -e "${RED}The working tree changed during the build. Not signing:${NC}" >&2
+  git status --short >&2
+  exit 1
+fi
 
 echo -e "${CYAN}Signing...${NC}"
 for helper in kimbo-claude-notify kimbo-claude-statusline; do

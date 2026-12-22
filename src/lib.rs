@@ -317,6 +317,7 @@ pub fn run() {
             cx.background_executor()
                 .spawn(async move {
                     use log_err::ResultExt as _;
+                    data.make_private();
                     settings::shell::refresh_installed(&data).log_err();
                 })
                 .detach();

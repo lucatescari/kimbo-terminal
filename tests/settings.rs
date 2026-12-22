@@ -1144,7 +1144,7 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
 
-const GENERAL_ROWS: [&str; 10] = [
+const GENERAL_ROWS: [&str; 11] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
@@ -1153,6 +1153,7 @@ const GENERAL_ROWS: [&str; 10] = [
     "Flash on bell",
     "Play sound on bell",
     "Notifications from programs",
+    "Let programs copy to the clipboard",
     "Option key sends Alt",
     "Ask before pasting several lines",
 ];
@@ -1470,6 +1471,19 @@ async fn option_as_alt_reaches_every_pane(cx: &mut TestAppContext) {
     settle(&mut vcx);
     assert_eq!(choices(a, &mut vcx), [OptionAsAlt::Both; 2]);
     assert_eq!(choices(b, &mut vcx_b), [OptionAsAlt::Both]);
+}
+
+#[gpui::test]
+async fn the_clipboard_switch_saves(cx: &mut TestAppContext) {
+    const COPY: &str = "Let programs copy to the clipboard";
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    open_general(&mut vcx, handle);
+    assert!(!switch_off(&mut vcx, COPY), "on by default");
+    click_on(&mut vcx, &format!("switch:{COPY}"));
+    wait_saved(&mut vcx);
+    assert!(switch_off(&mut vcx, COPY));
+    assert_eq!(own_prefs(&home)["programsCopy"], false);
 }
 
 #[gpui::test]
@@ -4084,6 +4098,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Flash on bell",
                 "Play sound on bell",
                 "Notifications from programs",
+                "Let programs copy to the clipboard",
                 "Option key sends Alt",
                 "Ask before pasting several lines",
             ],

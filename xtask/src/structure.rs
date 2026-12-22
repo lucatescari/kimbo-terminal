@@ -26,7 +26,6 @@ const MAX_LINES: usize = 700;
 /// Files that were longer when the limit came, each with the length it may
 /// not outgrow. Lower a number when its file shrinks; add none.
 const LONG_FILES: &[(&str, usize)] = &[
-    ("crates/kimbo-terminal/src/terminal.rs", 711),
     ("crates/kimbo-vt/src/input/key.rs", 954),
     ("crates/kimbo-vt/src/storage/page.rs", 840),
     ("src/claude/claude_install.rs", 835),

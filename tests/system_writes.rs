@@ -1528,6 +1528,70 @@ mod claude_install {
         );
     }
 
+    /// Claude runs a hook through a shell, which splits a bare path at the
+    /// space in the user's folder.
+    #[test]
+    fn hooks_run_from_a_home_with_a_space() {
+        let tmp = Tmp::new();
+        let home = tmp.0.join("a b's");
+        let helpers = tmp.sidecars();
+        for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
+            let helper = helpers.join(name);
+            std::fs::write(&helper, format!("#!/bin/sh\necho ran-{name}\n")).unwrap();
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let inst = ClaudeInstaller::new(
+            ClaudeHome::new(&home),
+            &DataPaths::for_home(&home),
+            &helpers,
+        );
+        inst.install_hooks().unwrap();
+        inst.install_statusline(false).unwrap();
+        let v = json(&inst.settings_path());
+        for (at, name) in [
+            ("/hooks/Stop/0/hooks/0/command", NOTIFY_SIDECAR),
+            ("/hooks/Notification/0/hooks/0/command", NOTIFY_SIDECAR),
+            ("/statusLine/command", STATUSLINE_SIDECAR),
+        ] {
+            let command = v.pointer(at).and_then(|c| c.as_str()).unwrap();
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", command])
+                .env("HOME", &tmp.0)
+                .env("CFFIXED_USER_HOME", &tmp.0)
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                format!("ran-{name}\n"),
+                "{command}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        // Found again, so nothing is added twice.
+        assert_eq!(inst.hooks_status(), HookStatus::Installed);
+        assert_eq!(inst.install_hooks().unwrap(), HooksOutcome::NoOp);
+        assert_eq!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::AlreadyOurs
+        );
+
+        // Beside entries from before the quoting, removing takes both.
+        let raw = inst.notify_wrapper_path().display().to_string();
+        let mut v = json(&inst.settings_path());
+        for event in ["Stop", "Notification"] {
+            v["hooks"][event]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({ "hooks": [{ "type": "command", "command": raw }] }));
+        }
+        v["statusLine"]["command"] = inst.statusline_wrapper_path().display().to_string().into();
+        std::fs::write(inst.settings_path(), v.to_string()).unwrap();
+        assert_eq!(inst.hooks_status(), HookStatus::Installed);
+        inst.uninstall_hooks().unwrap();
+        inst.uninstall_statusline().unwrap();
+        assert_eq!(json(&inst.settings_path()), serde_json::json!({}));
+    }
+
     #[test]
     fn merge_keeps_other_tools_and_the_mode_and_is_idempotent() {
         let tmp = Tmp::new();
@@ -2452,6 +2516,36 @@ mod claude_install {
         assert_eq!(app.prefs().2, Tri::On);
         hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
         assert!(hooks_in(&app), "{}", json(&app.tmp.settings()));
+    }
+
+    /// The switch's job may run before the button's, although the click on the
+    /// button came first: the switch still decides.
+    #[test]
+    fn a_switch_flipped_after_uninstall_wins_in_either_order() {
+        for switch_first in [true, false] {
+            let tmp = Tmp::new();
+            std::fs::create_dir_all(tmp.claude()).unwrap();
+            let i = tmp.installer();
+            let mut prefs = i.latest_prefs();
+            prefs.notify_on_permission = Tri::On;
+            i.note_prefs(prefs);
+            i.install_hooks().unwrap();
+
+            let at_click = i.syncs_asked();
+            i.ask_sync();
+            if switch_first {
+                i.sync_hooks().unwrap();
+                i.press_hooks_button(true, at_click).unwrap();
+            } else {
+                i.press_hooks_button(true, at_click).unwrap();
+                i.sync_hooks().unwrap();
+            }
+            assert_eq!(i.hooks_status(), HookStatus::Installed, "{switch_first}");
+
+            // Uninstall alone still uninstalls.
+            i.press_hooks_button(true, i.syncs_asked()).unwrap();
+            assert_eq!(i.hooks_status(), HookStatus::NotInstalled);
+        }
     }
 
     #[gpui::test]

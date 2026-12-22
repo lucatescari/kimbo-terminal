@@ -21,6 +21,8 @@ pub mod account;
 pub mod activity;
 pub mod claude_install;
 mod helper_location;
+mod hook_button;
+mod hook_command;
 pub mod hud;
 pub mod limits;
 pub mod lineage;

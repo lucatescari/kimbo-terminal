@@ -14,7 +14,7 @@ Kimbo checks every update before it replaces itself. The download must match the
 
 ## What Kimbo sends over the network
 
-Kimbo has no account and no usage statistics. What you type and what your programs print never leaves your Mac through Kimbo. It goes online by itself in these cases only, always over HTTPS:
+Kimbo has no account and no usage statistics. What you type and what your programs print never leaves your Mac through Kimbo. Kimbo saves the scrollback of your open tabs to disk, in `~/Library/Application Support/kimbo`, so it can bring them back; only your user account can read these files. It goes online by itself in these cases only, always over HTTPS:
 
 | When | Where | How to turn it off |
 |---|---|---|
