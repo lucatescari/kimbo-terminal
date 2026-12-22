@@ -487,6 +487,15 @@ impl Terminal {
         before.saturating_sub(self.memory_bytes())
     }
 
+    /// Drops the decoded copies reads left of compressed history, without
+    /// compressing anything: for a caller that just read all of it.
+    pub fn drop_decoded(&mut self) {
+        self.core.screen.pages.drop_decoded();
+        if let Some(other) = &mut self.core.other {
+            other.pages.drop_decoded();
+        }
+    }
+
     /// A snapshot of the whole terminal in plain values.
     pub fn dump(&self) -> GridDump {
         self.core.dump()

@@ -144,6 +144,13 @@ impl PageSlot {
         }
     }
 
+    /// Drops the decoded copy a read left of a compressed page.
+    pub(crate) fn drop_decoded(&mut self) {
+        if let PageSlot::Cold(cold) = self {
+            cold.cache = OnceLock::new();
+        }
+    }
+
     /// Runs `f` on the page and leaves it compressed again if it was.
     /// Resizes, which change every page, use this so compressed history
     /// is never decoded all at once. `f` may replace the page.

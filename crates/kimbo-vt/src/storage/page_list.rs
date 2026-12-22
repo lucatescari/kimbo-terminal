@@ -415,6 +415,14 @@ impl PageList {
         self.spare = None;
     }
 
+    /// Drops the decoded copies reads left of compressed pages, and
+    /// compresses nothing.
+    pub(crate) fn drop_decoded(&mut self) {
+        for page in &mut self.pages {
+            page.drop_decoded();
+        }
+    }
+
     /// Makes the pages holding active rows hot again, after a resize that
     /// may have moved compressed history into the active area. Only a
     /// matter of speed: a write to a compressed page decodes it anyway.

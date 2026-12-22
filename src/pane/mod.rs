@@ -569,6 +569,12 @@ impl PaneHandle {
         self.shared.output_seq.load(Ordering::SeqCst)
     }
 
+    /// Frees what reading the whole history left decoded, see
+    /// [`TerminalEngine::drop_decoded`].
+    pub fn drop_decoded(&self) {
+        self.shared.engine.lock().drop_decoded();
+    }
+
     /// Runs `f` with the engine locked, for one call only. Replies the
     /// engine made meanwhile go to the program, as [`EngineGuard`] does.
     pub fn with_engine<R>(&self, f: impl FnOnce(&dyn TerminalEngine) -> R) -> R {

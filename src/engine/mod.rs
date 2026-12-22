@@ -305,6 +305,10 @@ pub trait TerminalEngine: kimbo_core::grid::Grid + Send {
     /// Shrink a hidden, idle pane. Returns the bytes saved (0 for an
     /// engine without [`EngineCaps::compression`]).
     fn hibernate(&mut self) -> usize;
+    /// Free what reading compressed history left decoded, after a read of
+    /// all of it. Nothing for an engine without
+    /// [`EngineCaps::compression`].
+    fn drop_decoded(&mut self);
     fn memory_bytes(&self) -> usize;
     fn capabilities(&self) -> EngineCaps;
     /// Clear buffer (Kimbo's ⌘L), what xterm.js `Terminal.clear()` does:

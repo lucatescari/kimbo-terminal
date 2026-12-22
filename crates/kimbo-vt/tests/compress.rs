@@ -215,6 +215,15 @@ fn compress_cold_reads_decode_only_what_they_touch() {
     // `compress_cold` drops the decoded copies again.
     assert_eq!(t.compress_cold(), one);
     assert_eq!(t.memory_bytes(), compressed);
+
+    // So does `drop_decoded`, and it leaves uncompressed history alone.
+    t.row_text(ids[4_000]);
+    t.drop_decoded();
+    assert_eq!(t.memory_bytes(), compressed);
+    let mut hot = full_terminal(80);
+    let before = hot.memory_bytes();
+    hot.drop_decoded();
+    assert_eq!(hot.memory_bytes(), before);
 }
 
 #[test]
