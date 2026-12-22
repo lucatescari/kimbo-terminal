@@ -31,6 +31,7 @@ pub mod notify;
 pub mod notify_socket;
 pub use kimbo_claude::pricing;
 pub mod probe;
+pub mod resume;
 mod transcript;
 pub use kimbo_claude::title;
 

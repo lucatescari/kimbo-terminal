@@ -156,6 +156,7 @@ mod tests {
             shape: ShapeNode::Leaf {
                 cwd: None,
                 scrollback: None,
+                claude: None,
             },
             leaves: vec![ClosedLeaf {
                 cwd: None,

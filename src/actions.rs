@@ -23,6 +23,11 @@ actions!(
         /// Go to the next pane, in any window, whose agent waits for the
         /// user or finished (Window > Show Waiting Agent, ⌘J).
         GoToWaitingAgent,
+        /// Continue the Claude session that ran in the focused pane before
+        /// a restart.
+        ResumeClaude,
+        /// Continue every such session in the window.
+        ResumeAllClaude,
         /// Tabs one to nine (⌘1 to ⌘9).
         SelectTab1,
         SelectTab2,

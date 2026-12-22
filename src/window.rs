@@ -23,6 +23,7 @@ mod overlays;
 mod pane_ops;
 mod paste_question;
 mod render;
+mod resuming;
 mod saving;
 mod shell_errors;
 mod tab_ops;
@@ -316,6 +317,7 @@ impl KimboWindow {
         for toast in settings::store::take_launch_toasts(cx) {
             this.show_toast(toast, cx);
         }
+        this.offer_claude_sessions(cx);
         this.start_autosave(adopted, cx);
         this
     }

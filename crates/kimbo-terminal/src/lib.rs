@@ -1,6 +1,7 @@
 #![warn(unreachable_pub)]
 #![warn(missing_debug_implementations)]
 
+mod command_line;
 mod descriptor;
 mod terminal;
 pub use terminal::{PtyKiller, PtyOptions, PtySession, SpawnError};

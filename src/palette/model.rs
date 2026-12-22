@@ -257,6 +257,24 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             None,
             action(|| Box::new(crate::GoToWaitingAgent)),
         ),
+        cmd(
+            "resume-claude",
+            "Resume Claude in this pane",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["continue", "restore"],
+            None,
+            action(|| Box::new(crate::ResumeClaude)),
+        ),
+        cmd(
+            "resume-all-claude",
+            "Resume all Claude sessions",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["continue", "restore"],
+            None,
+            action(|| Box::new(crate::ResumeAllClaude)),
+        ),
     ]
 }
 
@@ -668,6 +686,24 @@ mod tests {
             None,
             "kimbo::GoToWaitingAgent",
         ),
+        (
+            "resume-claude",
+            "Resume Claude in this pane",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["continue", "restore"],
+            None,
+            "kimbo::ResumeClaude",
+        ),
+        (
+            "resume-all-claude",
+            "Resume all Claude sessions",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["continue", "restore"],
+            None,
+            "kimbo::ResumeAllClaude",
+        ),
     ];
 
     const KIMBO_ROWS: &[Row] = &[
@@ -786,9 +822,9 @@ mod tests {
     fn commands_match_today() {
         use CommandGroup::*;
         let want = [PANE_AND_TAB_ROWS, KIMBO_ROWS, TERMINAL_ROWS].concat();
-        assert_eq!(want.len(), 23);
+        assert_eq!(want.len(), 25);
         let got = commands();
-        assert_eq!(got.len(), 23);
+        assert_eq!(got.len(), 25);
         for (c, (id, label, icon, group, keywords, hint, run)) in got.iter().zip(want) {
             let label = label.replace("{APP_NAME}", APP_NAME);
             assert_eq!(c.id, id);
@@ -806,7 +842,7 @@ mod tests {
         let mut ids: Vec<_> = got.iter().map(|c| c.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 23, "ids are unique");
+        assert_eq!(ids.len(), 25, "ids are unique");
         assert_eq!(PanesAndTabs.label(), "Panes and tabs");
         assert_eq!(Kimbo.label(), "Kimbo");
         assert_eq!(Terminal.label(), "Terminal");

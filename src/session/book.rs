@@ -909,6 +909,7 @@ mod tests {
                         tree: ShapeNode::Leaf {
                             cwd: None,
                             scrollback: names(PaneId(*id)),
+                            claude: None,
                         },
                     })
                     .collect(),

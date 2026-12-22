@@ -81,6 +81,9 @@ pub enum ShapeNode {
         cwd: Option<String>,
         #[serde(default)]
         scrollback: Option<String>,
+        /// The id of the Claude Code session that ran in the pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claude: Option<String>,
     },
     Split {
         direction: SplitDirection,
@@ -112,6 +115,7 @@ impl ShapeNode {
         ShapeNode::Leaf {
             cwd,
             scrollback: None,
+            claude: None,
         }
     }
 
@@ -217,11 +221,25 @@ fn safe_scrollback(name: String) -> Option<String> {
     ok.then_some(name)
 }
 
+/// Whether `id` is 8-4-4-4-12 hex digits and nothing else.
+fn is_uuid(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn sanitise_node(node: ShapeNode) -> ShapeNode {
     match node {
-        ShapeNode::Leaf { cwd, scrollback } => ShapeNode::Leaf {
+        ShapeNode::Leaf {
+            cwd,
+            scrollback,
+            claude,
+        } => ShapeNode::Leaf {
             cwd: cwd.and_then(safe_cwd),
             scrollback: scrollback.and_then(safe_scrollback),
+            claude: claude.filter(|id| is_uuid(id)),
         },
         ShapeNode::Split {
             direction,
@@ -388,6 +406,7 @@ mod tests {
         ShapeNode::Leaf {
             cwd: Some(cwd.into()),
             scrollback: None,
+            claude: None,
         }
     }
     fn tab(tree: ShapeNode) -> TabEntry {
@@ -510,6 +529,7 @@ mod tests {
             ShapeNode::Leaf {
                 cwd: Some("/a".into()),
                 scrollback: Some("p-1.ksb".into()),
+                claude: None,
             },
             split(
                 SplitDirection::Down,
@@ -518,6 +538,7 @@ mod tests {
                 ShapeNode::Leaf {
                     cwd: None,
                     scrollback: Some("p-3.ksb".into()),
+                    claude: None,
                 },
             ),
         );
@@ -558,6 +579,7 @@ mod tests {
             ShapeNode::Leaf {
                 cwd: Some("relative/dir".into()),
                 scrollback: Some("../../x".into()),
+                claude: None,
             },
             split(
                 SplitDirection::Down,
@@ -565,10 +587,12 @@ mod tests {
                 ShapeNode::Leaf {
                     cwd: Some("/a\0b".into()),
                     scrollback: Some("UPPER.ksb".into()),
+                    claude: None,
                 },
                 ShapeNode::Leaf {
                     cwd: Some(format!("/{}", "a".repeat(5000))),
                     scrollback: Some("ok-1.ksb".into()),
+                    claude: None,
                 },
             ),
         );
@@ -608,7 +632,9 @@ mod tests {
             .leaves()
             .into_iter()
             .map(|l| match l {
-                ShapeNode::Leaf { cwd, scrollback } => (cwd.as_deref(), scrollback.as_deref()),
+                ShapeNode::Leaf {
+                    cwd, scrollback, ..
+                } => (cwd.as_deref(), scrollback.as_deref()),
                 _ => unreachable!(),
             })
             .collect();
@@ -616,6 +642,40 @@ mod tests {
             leaves,
             [(None, None), (None, None), (None, Some("ok-1.ksb"))]
         );
+    }
+
+    #[test]
+    fn only_a_bare_uuid_survives_as_a_claude_session() {
+        let id = "d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2d";
+        let read = |saved: &str| {
+            let json = serde_json::json!({
+                "version": 2, "savedAt": 1,
+                "windows": [{"key": "main", "activeTab": 0, "tabs": [
+                    {"tree": {"kind": "leaf", "cwd": "/a", "claude": saved}}
+                ]}],
+            });
+            let file = parse(json.to_string().as_bytes()).expect("a session");
+            match &file.windows[0].tabs[0].tree {
+                ShapeNode::Leaf { claude, .. } => claude.clone(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(read(id).as_deref(), Some(id));
+        for bad in [
+            "",
+            "x'; true; '",
+            "$(x)",
+            "--continue",
+            "-c",
+            "../x",
+            "d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2d\n",
+            "d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2d; true",
+            "d2c1d5a47f3a-4b8b-9bb3-1e5c6f9a3b2d-0000",
+            "zzzzzzzz-7f3a-4b8b-9bb3-1e5c6f9a3b2d",
+            &"a".repeat(200),
+        ] {
+            assert_eq!(read(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -633,6 +693,7 @@ mod tests {
             let l = |i: usize| ShapeNode::Leaf {
                 cwd: Some(format!("/{}", "d".repeat(400))),
                 scrollback: Some(format!("w{w}-t{t}-l{i}-{}.ksb", "s".repeat(50))),
+                claude: None,
             };
             let mut tab = tab(split(
                 SplitDirection::Right,

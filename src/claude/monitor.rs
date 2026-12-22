@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, EventEmitter, Global, Task};
-use kimbo_claude::ClaudeStatus;
+use kimbo_claude::{ClaudeStatus, SessionId};
 use kimbo_claude_statusline::RateLimits;
 
 use super::account::{fetch_account_info, AccountCache, AccountInfo, SignalReader};
@@ -161,6 +161,23 @@ impl ClaudeMonitor {
         }
         let poll = cx.spawn(async move |cx: &mut AsyncApp| poll_loop(cx).await);
         cx.global_mut::<ClaudeMonitor>()._poll = Some(poll);
+    }
+
+    /// The Claude session that runs in pane `id`.
+    pub fn session_of(cx: &App, id: PaneId) -> Option<SessionId> {
+        let monitor = cx.try_global::<ClaudeMonitor>()?;
+        SessionId::parse(monitor.shown.sessions.get(&id)?)
+    }
+
+    /// Test seam: shows `session` as the one that runs in pane `id`.
+    #[doc(hidden)]
+    pub fn show_session_for_test(cx: &mut App, id: PaneId, session: &str) {
+        if !cx.has_global::<ClaudeMonitor>() {
+            cx.set_global(ClaudeMonitor::default());
+        }
+        update_shown(cx, |shown| {
+            shown.sessions.insert(id, session.to_string());
+        });
     }
 
     /// The monitor; an empty one when none was started.

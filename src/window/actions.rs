@@ -16,9 +16,10 @@ use crate::{
     CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown,
     FocusPaneLeft, FocusPaneRight, FocusPaneUp, GoToWaitingAgent, MinimizeWindow, NewTab,
     NewWindow, NextTab, OpenSettings, OpenSettingsAppearance, OpenSettingsFont,
-    OpenSettingsKeybinds, PrevTab, Quit, ReopenClosedTab, SelectTab1, SelectTab2, SelectTab3,
-    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ShowWhatsNew,
-    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomWindow,
+    OpenSettingsKeybinds, PrevTab, Quit, ReopenClosedTab, ResumeAllClaude, ResumeClaude,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, ShowWhatsNew, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen,
+    ToggleProjects, ZoomWindow,
 };
 
 type Root = Stateful<Div>;
@@ -157,6 +158,10 @@ impl KimboWindow {
             .on_action(
                 cx.listener(|this, _: &GoToWaitingAgent, _, cx| this.go_to_waiting_agent(cx)),
             )
+            .on_action(cx.listener(|this, _: &ResumeClaude, w, cx| this.resume_claude_here(w, cx)))
+            .on_action(
+                cx.listener(|this, _: &ResumeAllClaude, w, cx| this.resume_all_claude(w, cx)),
+            )
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.activate_tab(1, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.activate_tab(2, w, cx)))
@@ -222,6 +227,8 @@ fn hold_shortcuts(root: Root, cx: &mut Context<KimboWindow>) -> Root {
         NextTab,
         PrevTab,
         GoToWaitingAgent,
+        ResumeClaude,
+        ResumeAllClaude,
         SelectTab1,
         SelectTab2,
         SelectTab3,
