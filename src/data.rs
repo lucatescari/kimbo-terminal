@@ -383,7 +383,7 @@ impl DataPaths {
         }
         self.refuse_symlinked(rel, true)?;
         let path = self.dir.join(rel);
-        fs::create_dir_all(&self.dir).context("could not create the data dir")?;
+        create_private_dirs(&self.dir).context("could not create the data dir")?;
         let len = fs::metadata(&path).map_or(0, |meta| meta.len());
         if len > 0 && len + bytes.len() as u64 > cap {
             fs::rename(&path, self.dir.join(format!("{rel}.old")))?;

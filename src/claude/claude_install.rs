@@ -47,6 +47,7 @@ use crate::log_err::ResultExt;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context as _};
@@ -515,6 +516,7 @@ struct Jobs {
     /// Held for a whole job; the count of jobs run so far.
     running: parking_lot::Mutex<u64>,
     prefs: parking_lot::Mutex<ClaudePrefs>,
+    syncs_asked: AtomicU64,
 }
 
 /// Installs and removes Kimbo's hooks and statusLine in a Claude home.
@@ -543,6 +545,15 @@ impl ClaudeInstaller {
     /// when it runs, so it acts on the latest choice.
     pub fn note_prefs(&self, prefs: ClaudePrefs) {
         *self.jobs.prefs.lock() = prefs;
+    }
+
+    /// A switch was flipped: a [`Self::sync_hooks`] job follows.
+    pub fn ask_sync(&self) {
+        self.jobs.syncs_asked.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn syncs_asked(&self) -> u64 {
+        self.jobs.syncs_asked.load(Ordering::SeqCst)
     }
 
     /// The prefs last noted.

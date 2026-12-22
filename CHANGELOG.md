@@ -11,54 +11,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Kimbo keeps its own warnings and errors in `kimbo.log`, next to its settings, to help with bug reports. The file stays on your Mac, holds nothing from your terminals and takes 2 MB at most. Kimbo also tells you when it cannot save your tabs.
 - Kimbo tells you when a shell cannot start, for example because too many terminals are open. Before, a new tab or split just did not appear.
+- ⌘G and ⌘⇧G go to the next and previous match while the find bar is open, also when you type in the terminal. They are in the Edit menu too.
+- The menu bar has more of what Kimbo can do: Check for Updates, Find, Clear Buffer, Command Palette and Projects, and a Help menu with What's New, the website and the issues on GitHub.
+- The command palette also has New window, Reopen closed tab, Focus previous and next pane, and Jump to previous and next prompt.
+- ⌘H hides Kimbo and ⌥⌘H hides all other apps, as in other Mac apps. Both are in the Kimbo menu, with Show All. If you had put your own shortcut on one of these keys, it goes back to its default.
+- Settings, General has a new switch, "Let programs copy to the clipboard". It is on, as before, for tmux, Vim and other programs. When a pane you are not looking at copies something, Kimbo now tells you.
+
+### Changed
+
+- Find starts at the match nearest the bottom of what is on screen, no longer at the oldest one.
+- ⌘F goes back to the search field when the find bar is open and you are in the terminal. In the search field it still closes the bar.
+- Kimbo looks for updates about once a day while it is open, not only after it starts, and tries again after some minutes when a check fails, for example because the Mac was offline. It tells you about each version once. "Auto-update" in Settings, About turns this off.
+- A notification from a program always says which tab it comes from, so it cannot pass for one from Kimbo.
+- The files Kimbo saves, such as your tabs and their scrollback, can be read only by your user account, whatever the rights of the folders around them. Files that are there already change with the next start.
 
 ### Fixed
 
 - ⌘-clicking a file in the terminal never starts a program. Apps and scripts that would run are shown in Finder instead, also when they hide behind the name of a document. A link Kimbo refuses to open now says so.
 - Links that programs such as `ls --hyperlink`, eza and Claude Code put on file names now open.
 - File paths in the output of Claude Code and similar tools are links now, for example the one in `Update(src/main.rs)`. Paths with a line range, in Markdown links, in git diffs and inside drawn boxes work too.
-- ⌘G and ⌘⇧G go to the next and previous match while the find bar is open, also when you type in the terminal. They are in the Edit menu too.
-- The buttons of the find bar have tooltips.
-
-### Changed
-
-- Find starts at the match nearest the bottom of what is on screen, no longer at the oldest one.
-- ⌘F goes back to the search field when the find bar is open and you are in the terminal. In the search field it still closes the bar.
-
-### Fixed
-
 - Find now reaches the newest output when a word appears more than 1000 times. It used to stop after the oldest 1000 matches.
 - The matches and their count in Find stay current while a program keeps printing.
 - Find says "Invalid pattern" when a regular expression has a mistake. It used to say "No matches".
+- The buttons of the find bar have tooltips.
 - The name in the title bar is no longer cut off when there is room for it.
-- Settings, General has a new switch, "Let programs copy to the clipboard". It is on, as before, for tmux, Vim and other programs. When a pane you are not looking at copies something, Kimbo now tells you.
-
-### Fixed
-
-- Clicking the session in the Claude strip copies the resume command only when the session has a valid id.
-- Kimbo opened from its disk image no longer connects Claude Code to that copy, which stopped working once the image was ejected. It asks you once to move Kimbo to Applications.
-### Fixed
-
+- If Kimbo itself fails while it reads a program's output, the pane now says so and ends. Before, it looked alive but no longer reacted.
 - A program that draws a very large number of small pictures no longer freezes Kimbo. A pane now keeps the newest 1024 pictures and shows them in at most 2048 places.
 - Several very large pictures on screen at once no longer use up the memory. Each pane has a fixed amount for pictures; one that does not fit appears as soon as another leaves.
-- Programs, also ones on another machine over SSH, can no longer use picture commands to find out which files are on your Mac. Only PNG pictures, and picture data in temporary folders, still get an answer of their own.
 - A program that keeps naming large files as pictures no longer makes Kimbo stutter.
-- With Kimbo's shell integration, the question before pasting several lines now also comes when an earlier command left the terminal saying that a paste is safe.
-- If Kimbo itself fails while it reads a program's output, the pane now says so and ends. Before, it looked alive but no longer reacted.
-- ⌘H hides Kimbo and ⌥⌘H hides all other apps, as in other Mac apps. Both are in the Kimbo menu, with Show All. If you had put your own shortcut on one of these keys, it goes back to its default.
-- The menu bar has more of what Kimbo can do: Check for Updates, Find, Clear Buffer, Command Palette and Projects, and a Help menu with What's New, the website and the issues on GitHub.
-- The command palette also has New window, Reopen closed tab, Focus previous and next pane, and Jump to previous and next prompt.
-
-### Fixed
-
-- Kimbo looks for updates about once a day while it is open, not only after it starts, and tries again after some minutes when a check fails, for example because the Mac was offline. It tells you about each version once. "Auto-update" in Settings, About turns this off.
-- Kimbo no longer accepts a preview version on the stable channel, and "Reinstall latest stable" no longer accepts a version older than 2.0.0.
-- Claude notifications and rate limits also work when the path of your home folder has a space or another special character. If they were on already, turn them off and on again once in Settings, Claude Code.
-- Links in What's new open only secure web addresses.
-- A tab name set by a program no longer contains invisible characters that change how it reads.
-- A notification from a program always says which tab it comes from, so it cannot pass for one from Kimbo.
+- Programs, also ones on another machine over SSH, can no longer use picture commands to find out which files are on your Mac. Only PNG pictures, and picture data in temporary folders, still get an answer of their own.
 - A program can no longer empty the clipboard.
-- The files Kimbo saves, such as your tabs and their scrollback, can be read only by your user account, whatever the rights of the folders around them. Files that are there already change with the next start.
+- With Kimbo's shell integration, the question before pasting several lines now also comes when an earlier command left the terminal saying that a paste is safe.
+- A tab name set by a program no longer contains invisible characters that change how it reads.
+- Links in What's new open only secure web addresses.
+- Kimbo no longer accepts a preview version on the stable channel, and "Reinstall latest stable" no longer accepts a version older than 2.0.0.
+- Clicking the session in the Claude strip copies the resume command only when the session has a valid id.
+- Kimbo opened from its disk image no longer connects Claude Code to that copy, which stopped working once the image was ejected. It asks you once to move Kimbo to Applications.
+- Claude notifications and rate limits also work when the path of your home folder has a space or another special character. If they were on already, turn them off and on again once in Settings, Claude Code.
+- The switches for Claude notifications and the Uninstall button in Settings no longer get in each other's way when you use them quickly one after the other.
 
 ## 2.1.1 - 2026-12-22
 

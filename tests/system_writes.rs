@@ -2518,6 +2518,36 @@ mod claude_install {
         assert!(hooks_in(&app), "{}", json(&app.tmp.settings()));
     }
 
+    /// The switch's job may run before the button's, although the click on the
+    /// button came first: the switch still decides.
+    #[test]
+    fn a_switch_flipped_after_uninstall_wins_in_either_order() {
+        for switch_first in [true, false] {
+            let tmp = Tmp::new();
+            std::fs::create_dir_all(tmp.claude()).unwrap();
+            let i = tmp.installer();
+            let mut prefs = i.latest_prefs();
+            prefs.notify_on_permission = Tri::On;
+            i.note_prefs(prefs);
+            i.install_hooks().unwrap();
+
+            let at_click = i.syncs_asked();
+            i.ask_sync();
+            if switch_first {
+                i.sync_hooks().unwrap();
+                i.press_hooks_button(true, at_click).unwrap();
+            } else {
+                i.press_hooks_button(true, at_click).unwrap();
+                i.sync_hooks().unwrap();
+            }
+            assert_eq!(i.hooks_status(), HookStatus::Installed, "{switch_first}");
+
+            // Uninstall alone still uninstalls.
+            i.press_hooks_button(true, i.syncs_asked()).unwrap();
+            assert_eq!(i.hooks_status(), HookStatus::NotInstalled);
+        }
+    }
+
     #[gpui::test]
     async fn rate_switch_backs_up_and_says_so(cx: &mut TestAppContext) {
         let mut app = app(cx, |_| {}).await;
