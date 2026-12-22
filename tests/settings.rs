@@ -2258,6 +2258,7 @@ async fn keybinds_lists_every_action_with_its_chord(cx: &mut TestAppContext) {
         "close_tab",
         "next_tab",
         "prev_tab",
+        "waiting_agent",
         "split_vertical",
         "split_horizontal",
         "close_pane",
@@ -2424,6 +2425,8 @@ async fn capture_swallows_command_keys(cx: &mut TestAppContext) {
         draw(&mut vcx);
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Out of the way of the rows clicked while they show.
+    vcx.update(|_, cx| kimbo::settings::update(cx, |s| s.config.toast.position = "top".into()));
     let view = open_keybinds(&mut vcx, a);
 
     capture(&mut vcx, &view, "close_pane");

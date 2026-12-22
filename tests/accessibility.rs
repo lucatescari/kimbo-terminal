@@ -1436,7 +1436,7 @@ async fn badges_are_labelled(cx: &mut AsyncApp) -> TestResult {
     set(cx, Badge::Stop)?;
     let stop = |tree: &[(Node, Retained<AnyObject>)]| {
         tree.iter()
-            .filter(|(n, _)| n.role == "AXImage" && n.label == "Claude finished")
+            .filter(|(n, _)| n.role == "AXImage" && n.label == "Finished")
             .count()
             == 2
     };
@@ -1450,7 +1450,7 @@ async fn badges_are_labelled(cx: &mut AsyncApp) -> TestResult {
     set(cx, Badge::Perm)?;
     let perm = |tree: &[(Node, Retained<AnyObject>)]| {
         tree.iter()
-            .filter(|(n, _)| n.role == "AXImage" && n.label == "Claude needs permission")
+            .filter(|(n, _)| n.role == "AXImage" && n.label == "Needs you")
             .count()
             == 2
     };

@@ -455,7 +455,7 @@ async fn rebind_refuses_conflicts_and_chords_without_cmd(cx: &mut TestAppContext
             keymap::owner_label(cx, &chord("cmd-1")),
             Some("Switch to tab 1")
         );
-        assert_eq!(keymap::owner_label(cx, &chord("cmd-j")), None);
+        assert_eq!(keymap::owner_label(cx, &chord("cmd-b")), None);
     });
     vcx.simulate_keystrokes("cmd-t");
     assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T still opens a tab");
@@ -745,6 +745,7 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     item("Enter Full Screen", Some("ctrl-cmd-f")),
                     item("Show Next Tab", Some("cmd-]")),
                     item("Show Previous Tab", Some("cmd-[")),
+                    item("Show Waiting Agent", Some("cmd-j")),
                     item("Close", None),
                     item("Bring All to Front", None),
                 ]
@@ -836,6 +837,7 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
                     "-",
                     "Show Next Tab",
                     "Show Previous Tab",
+                    "Show Waiting Agent",
                     "-",
                     "Close",
                     "-",

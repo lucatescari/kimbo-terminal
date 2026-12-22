@@ -900,7 +900,7 @@ async fn typing_scrolls_to_the_bottom_and_mouse_reports_do_not(cx: &mut TestAppC
 async fn cmd_keys_are_not_sent_to_the_program(cx: &mut TestAppContext) {
     install(cx, &hex_script("\\033[>1u"));
     let (_handle, mut vcx, view) = open_hex(cx).await;
-    vcx.simulate_keystrokes("cmd-c cmd-up cmd-backspace cmd-j");
+    vcx.simulate_keystrokes("cmd-c cmd-up cmd-backspace cmd-b");
     // ⌘K opens the command palette now; Escape closes it, and neither key
     // reaches the program.
     vcx.simulate_keystrokes("cmd-k escape");

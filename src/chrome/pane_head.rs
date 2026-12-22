@@ -36,11 +36,8 @@ pub fn pane_head(
     look: &Look,
 ) -> AnyElement {
     let (badge_colour, badge_label) = match badge {
-        Some(Badge::Perm) => (
-            Some(look.color(TokenKey::Yellow)),
-            "Claude needs permission",
-        ),
-        Some(Badge::Stop) => (Some(look.color(TokenKey::Green)), "Claude finished"),
+        Some(Badge::Perm) => (Some(look.color(TokenKey::Yellow)), "Needs you"),
+        Some(Badge::Stop) => (Some(look.color(TokenKey::Green)), "Finished"),
         Some(Badge::Bell) | None => (None, ""),
     };
     let fg3 = look.color(TokenKey::Fg3);

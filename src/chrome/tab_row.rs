@@ -208,16 +208,17 @@ fn dot_slot(
     )
 }
 
-/// What VoiceOver reads for a tab's dot.
+/// A tab's dot in words: what VoiceOver reads and the palette shows. Any
+/// program can raise one, so it names none.
 pub fn dot_label(dot: TabDot) -> &'static str {
     match dot {
         TabDot::None => "",
-        TabDot::Idle => "Claude idle",
+        TabDot::Idle => "Idle",
         TabDot::Busy => "Busy",
         TabDot::Bell => "Bell rang",
-        TabDot::Stop => "Claude finished",
-        TabDot::Perm => "Claude needs permission",
-        TabDot::Waiting => "Claude waiting for input",
+        TabDot::Stop => "Finished",
+        TabDot::Perm => "Needs you",
+        TabDot::Waiting => "Waiting for you",
     }
 }
 

@@ -137,8 +137,8 @@ async fn a_blocked_program_in_a_hidden_tab_asks_for_the_user(cx: &mut TestAppCon
     assert_eq!(
         messages(&mut vcx, handle),
         [(
-            "build is waiting for you".to_owned(),
-            Some("Apply 3 changes?".to_owned())
+            "An agent is waiting for you".to_owned(),
+            Some("From a program in tab build: Apply 3 changes?".to_owned())
         )],
         "it names the tab and never Claude"
     );
@@ -215,4 +215,82 @@ async fn a_report_goes_with_its_program(cx: &mut TestAppContext) {
         vcx.executor().advance_clock(CHECK_EVERY);
         vcx.run_until_parked();
     }
+}
+
+fn is_in_front(vcx: &mut VisualTestContext, handle: Window) -> bool {
+    vcx.update(|_, cx| cx.active_window()) == Some(handle.into())
+}
+
+fn front_tab(vcx: &mut VisualTestContext, handle: Window) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .unwrap()
+}
+
+#[gpui::test]
+async fn command_j_goes_to_the_agent_that_waits(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, pane) = open_with_hidden_tab(cx).await;
+    let (other, mut other_vcx) = open(cx).await;
+    other_vcx.simulate_keystrokes("cmd-j");
+    other_vcx.run_until_parked();
+    assert_eq!(
+        messages(&mut other_vcx, other),
+        [("No agent is waiting for you".to_owned(), None)]
+    );
+
+    type_line(&mut vcx, handle, &format!("{}\n", report("state=blocked")));
+    wait_for_dot(&mut vcx, handle, TabDot::Waiting);
+    assert!(is_in_front(&mut vcx, other), "a report moves no focus");
+    assert_eq!(front_tab(&mut vcx, handle), 1);
+
+    other_vcx.simulate_keystrokes("cmd-j");
+    other_vcx.run_until_parked();
+    assert!(is_in_front(&mut vcx, handle));
+    let shown = handle
+        .update(&mut vcx, |root, _, _| root.tabs().panes(0).active())
+        .unwrap();
+    assert_eq!((front_tab(&mut vcx, handle), shown), (0, pane));
+}
+
+#[gpui::test]
+async fn command_j_finds_a_finished_pane_once(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, _) = open_with_hidden_tab(cx).await;
+    let line = format!("{}; {}\n", report("state=working"), report("state=done"));
+    type_line(&mut vcx, handle, &line);
+    wait_for_dot(&mut vcx, handle, TabDot::Stop);
+    vcx.simulate_keystrokes("cmd-j");
+    vcx.run_until_parked();
+    assert_eq!(front_tab(&mut vcx, handle), 0);
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(1, window, cx)
+        })
+        .unwrap();
+    vcx.simulate_keystrokes("cmd-j");
+    vcx.run_until_parked();
+    assert_eq!(front_tab(&mut vcx, handle), 1, "it was looked at already");
+}
+
+#[gpui::test]
+async fn the_palette_says_what_a_tab_does(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, _) = open_with_hidden_tab(cx).await;
+    type_line(
+        &mut vcx,
+        handle,
+        &format!("{}\n", report("state=blocked:kind=question")),
+    );
+    wait_for_dot(&mut vcx, handle, TabDot::Waiting);
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_palette(kimbo::palette::model::PaletteMode::Tabs, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let status = vcx.debug_bounds("palette-row-0-status").expect("a status");
+    let row = vcx.debug_bounds("palette-row-0").expect("a row");
+    assert!(status.size.width > gpui::px(40.) && status.right() < row.right());
+    assert!(vcx.debug_bounds("palette-row-1-status").is_none());
 }
