@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If Kimbo itself fails while it reads a program's output, the pane now says so and ends. Before, it looked alive but no longer reacted.
 - ⌘H hides Kimbo and ⌥⌘H hides all other apps, as in other Mac apps. Both are in the Kimbo menu, with Show All. If you had put your own shortcut on one of these keys, it goes back to its default.
 - The menu bar has more of what Kimbo can do: Check for Updates, Find, Clear Buffer, Command Palette and Projects, and a Help menu with What's New, the website and the issues on GitHub.
+- The command palette also has New window, Reopen closed tab, Focus previous and next pane, and Jump to previous and next prompt.
 
 ## 2.1.1 - 2026-12-22
 

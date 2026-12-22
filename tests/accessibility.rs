@@ -317,7 +317,7 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
             })
             .unwrap_or_default()
     };
-    let opened = |tree: &[(Node, Retained<AnyObject>)]| options(tree, "Commands").len() == 16;
+    let opened = |tree: &[(Node, Retained<AnyObject>)]| options(tree, "Commands").len() == 22;
     let tree = tree_when(cx, window, &view, opened).await;
     let dialog = find(&tree, DIALOG_ROLE, "Command palette")
         .ok_or_else(|| format!("no Command palette dialog: {}", dump(&tree)))?;
@@ -362,7 +362,7 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
         .map_err(|e| format!("window closed: {e}"))??;
     support::ime::insert_text(&gpui_view, "tab");
     let filtered = |tree: &[(Node, Retained<AnyObject>)]| {
-        options(tree, "Commands").len() == 5
+        options(tree, "Commands").len() == 6
             && find(tree, "AXTextField", "Search commands").is_some_and(|f| value(f) == "tab")
     };
     let tree = tree_when(cx, window, &view, filtered).await;
@@ -370,7 +370,7 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
         Ok(())
     } else {
         Err(format!(
-            "after typing tab the field's value and the 5 options are missing: {}",
+            "after typing tab the field's value and the 6 options are missing: {}",
             dump(&tree)
         ))
     }

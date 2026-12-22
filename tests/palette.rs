@@ -335,9 +335,9 @@ async fn cmd_k_opens_with_all_commands_grouped(cx: &mut TestAppContext) {
     let p = open_palette(&mut vcx, handle);
     assert_eq!(p.read_with(&vcx, |p, _| p.mode()), PaletteMode::Commands);
     assert_eq!(labels(&mut vcx, &p), all_labels());
-    assert_eq!(labels(&mut vcx, &p).len(), 16);
+    assert_eq!(labels(&mut vcx, &p).len(), 22);
     assert_eq!(selected(&mut vcx, &p), 0);
-    assert_eq!(count(&mut vcx, &p), "16 results");
+    assert_eq!(count(&mut vcx, &p), "22 results");
     assert_eq!(p.read_with(&vcx, |p, _| p.empty_text()), None);
     for g in 0..3 {
         assert!(
@@ -346,7 +346,7 @@ async fn cmd_k_opens_with_all_commands_grouped(cx: &mut TestAppContext) {
             "group label {g} is drawn"
         );
     }
-    for row in [0, 15] {
+    for row in [0, 21] {
         bounds(&mut vcx, format!("palette-row-{row}"));
     }
     let field_focused = vcx.update(|window, cx| p.focus_handle(cx).is_focused(window));
@@ -380,12 +380,13 @@ async fn typing_filters_with_todays_ranking(cx: &mut TestAppContext) {
         [
             "New tab",
             "Close tab",
+            "Reopen closed tab",
             "Next tab",
             "Previous tab",
             "Clear terminal buffer"
         ]
     );
-    assert_eq!(count(&mut vcx, &p), "5 results");
+    assert_eq!(count(&mut vcx, &p), "6 results");
     for g in 0..3 {
         assert!(
             vcx.debug_bounds(selector(format!("palette-group-{g}")))
@@ -413,10 +414,10 @@ async fn arrows_clamp_and_enter_runs_the_selected_command(cx: &mut TestAppContex
     assert_eq!(selected(&mut vcx, &p), 2);
     vcx.simulate_keystrokes("up up up up up");
     assert_eq!(selected(&mut vcx, &p), 0, "no wrap at the top");
-    for _ in 0..20 {
+    for _ in 0..30 {
         vcx.simulate_keystrokes("down");
     }
-    assert_eq!(selected(&mut vcx, &p), 15, "no wrap at the bottom");
+    assert_eq!(selected(&mut vcx, &p), 21, "no wrap at the bottom");
 
     let first = active_pane(&mut vcx, handle);
     vcx.simulate_input("split pane down");
@@ -1083,7 +1084,7 @@ async fn late_project_scan_is_dropped(cx: &mut TestAppContext) {
         all_labels(),
         "Commands keeps its rows"
     );
-    assert_eq!(count(&mut vcx, &p), "16 results");
+    assert_eq!(count(&mut vcx, &p), "22 results");
 
     press(&mut vcx, "cmd-o");
     assert!(!loading(&mut vcx, &p), "no second scan in the same palette");

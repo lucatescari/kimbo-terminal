@@ -138,7 +138,7 @@ fn action(make: fn() -> Box<dyn Action>) -> CommandRun {
     CommandRun::Action(make)
 }
 
-/// The 16 commands, in their groups and order.
+/// The commands, in their groups and order.
 pub fn commands() -> Vec<PaletteCommand> {
     let mut all = pane_and_tab_commands();
     all.extend(kimbo_commands());
@@ -176,6 +176,15 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             action(|| Box::new(crate::SplitDown)),
         ),
         cmd(
+            "new-window",
+            "New window",
+            Icon::Plus,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            action(|| Box::new(crate::NewWindow)),
+        ),
+        cmd(
             "close-pane",
             "Close pane",
             Icon::Close,
@@ -185,6 +194,24 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             action(|| Box::new(crate::ClosePane)),
         ),
         cmd(
+            "focus-prev-pane",
+            "Focus previous pane",
+            Icon::ChevronLeft,
+            CommandGroup::PanesAndTabs,
+            &["left", "up", "switch"],
+            None,
+            action(|| Box::new(crate::FocusPaneLeft)),
+        ),
+        cmd(
+            "focus-next-pane",
+            "Focus next pane",
+            Icon::ChevronRight,
+            CommandGroup::PanesAndTabs,
+            &["right", "down", "switch"],
+            None,
+            action(|| Box::new(crate::FocusPaneRight)),
+        ),
+        cmd(
             "close-tab",
             "Close tab",
             Icon::Close,
@@ -192,6 +219,15 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             &[],
             None,
             action(|| Box::new(crate::CloseTab)),
+        ),
+        cmd(
+            "reopen-tab",
+            "Reopen closed tab",
+            Icon::Layers,
+            CommandGroup::PanesAndTabs,
+            &["undo", "restore"],
+            None,
+            action(|| Box::new(crate::ReopenClosedTab)),
         ),
         cmd(
             "next-tab",
@@ -300,6 +336,24 @@ fn terminal_commands() -> Vec<PaletteCommand> {
             &[],
             None,
             action(|| Box::new(crate::Find)),
+        ),
+        cmd(
+            "prev-prompt",
+            "Jump to previous prompt",
+            Icon::ArrowUp,
+            CommandGroup::Terminal,
+            &["scroll"],
+            None,
+            action(|| Box::new(crate::JumpToPrevPrompt)),
+        ),
+        cmd(
+            "next-prompt",
+            "Jump to next prompt",
+            Icon::ArrowDown,
+            CommandGroup::Terminal,
+            &["scroll"],
+            None,
+            action(|| Box::new(crate::JumpToNextPrompt)),
         ),
         cmd(
             "copy",
@@ -515,6 +569,15 @@ mod tests {
             "kimbo::SplitDown",
         ),
         (
+            "new-window",
+            "New window",
+            Icon::Plus,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::NewWindow",
+        ),
+        (
             "close-pane",
             "Close pane",
             Icon::Close,
@@ -524,6 +587,24 @@ mod tests {
             "kimbo::ClosePane",
         ),
         (
+            "focus-prev-pane",
+            "Focus previous pane",
+            Icon::ChevronLeft,
+            CommandGroup::PanesAndTabs,
+            &["left", "up", "switch"],
+            None,
+            "kimbo::FocusPaneLeft",
+        ),
+        (
+            "focus-next-pane",
+            "Focus next pane",
+            Icon::ChevronRight,
+            CommandGroup::PanesAndTabs,
+            &["right", "down", "switch"],
+            None,
+            "kimbo::FocusPaneRight",
+        ),
+        (
             "close-tab",
             "Close tab",
             Icon::Close,
@@ -531,6 +612,15 @@ mod tests {
             &[],
             None,
             "kimbo::CloseTab",
+        ),
+        (
+            "reopen-tab",
+            "Reopen closed tab",
+            Icon::Layers,
+            CommandGroup::PanesAndTabs,
+            &["undo", "restore"],
+            None,
+            "kimbo::ReopenClosedTab",
         ),
         (
             "next-tab",
@@ -636,6 +726,24 @@ mod tests {
             "kimbo::Find",
         ),
         (
+            "prev-prompt",
+            "Jump to previous prompt",
+            Icon::ArrowUp,
+            CommandGroup::Terminal,
+            &["scroll"],
+            None,
+            "kimbo::JumpToPrevPrompt",
+        ),
+        (
+            "next-prompt",
+            "Jump to next prompt",
+            Icon::ArrowDown,
+            CommandGroup::Terminal,
+            &["scroll"],
+            None,
+            "kimbo::JumpToNextPrompt",
+        ),
+        (
             "copy",
             "Copy selection",
             Icon::Copy,
@@ -650,9 +758,9 @@ mod tests {
     fn commands_match_today() {
         use CommandGroup::*;
         let want = [PANE_AND_TAB_ROWS, KIMBO_ROWS, TERMINAL_ROWS].concat();
-        assert_eq!(want.len(), 16);
+        assert_eq!(want.len(), 22);
         let got = commands();
-        assert_eq!(got.len(), 16);
+        assert_eq!(got.len(), 22);
         for (c, (id, label, icon, group, keywords, hint, run)) in got.iter().zip(want) {
             let label = label.replace("{APP_NAME}", APP_NAME);
             assert_eq!(c.id, id);
@@ -670,10 +778,48 @@ mod tests {
         let mut ids: Vec<_> = got.iter().map(|c| c.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 16, "ids are unique");
+        assert_eq!(ids.len(), 22, "ids are unique");
         assert_eq!(PanesAndTabs.label(), "Panes and tabs");
         assert_eq!(Kimbo.label(), "Kimbo");
         assert_eq!(Terminal.label(), "Terminal");
+    }
+
+    /// Rebindable actions the palette leaves out, and why.
+    const NOT_IN_PALETTE: &[(&str, &str)] = &[
+        ("command_palette", "it is the palette"),
+        ("focus_up", "the same as Focus previous pane"),
+        ("focus_down", "the same as Focus next pane"),
+    ];
+
+    /// Someone who does not know a shortcut finds its command in the
+    /// palette: a new entry in the key registry goes there too, or on
+    /// [`NOT_IN_PALETTE`] with its reason.
+    #[test]
+    fn every_rebindable_action_is_in_the_palette() {
+        let reachable: Vec<&str> = commands()
+            .iter()
+            .filter_map(|c| match &c.run {
+                CommandRun::Action(make) => for_action(make().as_ref()).map(|def| def.id),
+                CommandRun::EnterMode(PaletteMode::Projects) => Some("projects"),
+                CommandRun::EnterMode(_) => None,
+            })
+            .collect();
+        let left_out: Vec<&str> = crate::keys::ACTIONS
+            .iter()
+            .map(|def| def.id)
+            .filter(|id| !reachable.contains(id))
+            .collect();
+        let explained: Vec<&str> = NOT_IN_PALETTE.iter().map(|(id, _)| *id).collect();
+        let forgotten: Vec<_> = left_out
+            .iter()
+            .filter(|id| !explained.contains(id))
+            .collect();
+        assert!(forgotten.is_empty(), "not in the palette: {forgotten:?}");
+        let stale: Vec<_> = explained
+            .iter()
+            .filter(|id| !left_out.contains(id))
+            .collect();
+        assert!(stale.is_empty(), "in the palette or gone: {stale:?}");
     }
 
     #[test]
@@ -694,12 +840,16 @@ mod tests {
             [
                 "New tab",
                 "Close tab",
+                "Reopen closed tab",
                 "Next tab",
                 "Previous tab",
                 "Clear terminal buffer"
             ]
         );
-        assert_eq!(ranked_labels("close"), ["Close pane", "Close tab"]);
+        assert_eq!(
+            ranked_labels("close"),
+            ["Close pane", "Close tab", "Reopen closed tab"]
+        );
         assert_eq!(rank(&[0, 20, 80, 20, 100, 0]), [4, 2, 1, 3]);
         assert!(rank(&[]).is_empty());
     }
