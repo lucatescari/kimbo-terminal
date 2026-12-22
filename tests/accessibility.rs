@@ -541,6 +541,7 @@ async fn general_page_is_labelled(
         ("Flash on bell", "1"),
         ("Play sound on bell", "0"),
         ("Option key sends Alt", "0"),
+        ("Ask before pasting several lines", "1"),
     ];
     let general = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, HEADING_ROLE, "General")

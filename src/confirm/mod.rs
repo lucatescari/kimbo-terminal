@@ -119,6 +119,34 @@ pub fn copy_for(kind: ConfirmKind, busy: &[BusyPane]) -> ConfirmCopy {
     }
 }
 
+/// The most characters of a pasted line the paste question shows.
+const PASTE_PREVIEW: usize = 80;
+
+/// The question before `text`, which has a line break, is pasted into a
+/// program that takes each one as Return. It shows the first line with
+/// something in it, cleaned: what a page put on the clipboard need not be
+/// what the user saw there.
+pub fn paste_copy(text: &str) -> ConfirmCopy {
+    let mut lines = text.split(['\r', '\n']).filter(|l| !l.trim().is_empty());
+    let first = lines
+        .next()
+        .map(|l| middle_truncate(printable(l).trim(), PASTE_PREVIEW));
+    let count = lines.count() + usize::from(first.is_some());
+    let first = first.map(|f| format!(" It starts with: {f}"));
+    ConfirmCopy {
+        title: if count > 1 {
+            format!("Paste {count} lines?")
+        } else {
+            "Paste with a line break?".into()
+        },
+        body: format!(
+            "The program in this pane takes every line break as Return, so commands in the text would run right away.{}",
+            first.unwrap_or_default()
+        ),
+        confirm: "Paste",
+    }
+}
+
 /// One pane, one tab with several, or several tabs (at most three named).
 fn describe_busy(busy: &[BusyPane], action: &str) -> String {
     let names: Vec<String> = busy.iter().map(|b| printable(&b.tab_label)).collect();
@@ -311,6 +339,36 @@ mod tests {
             says(ConfirmKind::Quit, &busy(&["x\u{202E}y\n"])).1,
             "A process is still running in xy. Quit and terminate it?"
         );
+    }
+
+    #[test]
+    fn paste_question_counts_lines_and_shows_the_first() {
+        const RUNS: &str = "The program in this pane takes every line break as Return, so commands in the text would run right away.";
+        let says = |text: &str| {
+            let copy = paste_copy(text);
+            assert_eq!(copy.confirm, "Paste");
+            (copy.title, copy.body)
+        };
+        assert_eq!(
+            says("\r\n  cd /tmp\r\nls\n\n"),
+            (
+                "Paste 2 lines?".into(),
+                format!("{RUNS} It starts with: cd /tmp")
+            )
+        );
+        assert_eq!(
+            says("ls\u{202E}\u{1b}[8m -la\n"),
+            (
+                "Paste with a line break?".into(),
+                format!("{RUNS} It starts with: ls[8m -la")
+            )
+        );
+        assert_eq!(
+            says("\n"),
+            ("Paste with a line break?".into(), RUNS.to_string())
+        );
+        let long = says(&format!("{}\n", "x".repeat(5000))).1;
+        assert_eq!(long.chars().count(), RUNS.chars().count() + 17 + 80);
     }
 
     #[test]

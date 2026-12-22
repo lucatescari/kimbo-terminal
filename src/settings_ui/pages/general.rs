@@ -20,6 +20,7 @@ const PREVIEW_WELCOME: &str = "Preview welcome popup";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
 const OPTION_AS_ALT: &str = "Option key sends Alt";
+const CONFIRM_PASTE: &str = "Ask before pasting several lines";
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {
@@ -31,6 +32,7 @@ pub(super) struct General {
     bell_visual_focus: FocusHandle,
     bell_sound_focus: FocusHandle,
     option_as_alt_focus: FocusHandle,
+    confirm_paste_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,6 +107,7 @@ impl General {
             bell_visual_focus: cx.focus_handle(),
             bell_sound_focus: cx.focus_handle(),
             option_as_alt_focus: cx.focus_handle(),
+            confirm_paste_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -116,7 +119,8 @@ impl General {
             label: Some("Keyboard".into()),
             body: None,
             footer: None,
-            rows: vec![row(
+            rows: vec![
+                row(
                 OPTION_AS_ALT,
                 "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.",
                 setting_switch(
@@ -126,7 +130,19 @@ impl General {
                     &self.option_as_alt_focus,
                     |s, on| s.prefs.option_as_alt = on,
                 ),
-            )],
+            ),
+            row(
+                CONFIRM_PASTE,
+                "Only when the program in the pane would run each line right away.",
+                setting_switch(
+                    "general-confirm-paste",
+                    CONFIRM_PASTE,
+                    current.prefs.confirm_paste,
+                    &self.confirm_paste_focus,
+                    |s, on| s.prefs.confirm_paste = on,
+                ),
+            ),
+            ],
         }
     }
 }
@@ -270,6 +286,7 @@ impl PageBody for General {
             (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
             (BELL_SOUND.into(), self.bell_sound_focus.clone()),
             (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
+            (CONFIRM_PASTE.into(), self.confirm_paste_focus.clone()),
         ]
     }
 }

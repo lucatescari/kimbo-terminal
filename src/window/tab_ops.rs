@@ -36,6 +36,7 @@ impl TabsHost for KimboWindow {
         match event {
             TerminalEvent::ContextMenu(at) => self.open_terminal_menu(view, *at, cx),
             TerminalEvent::Typed => self.on_typed(cx),
+            TerminalEvent::PasteQuestion(text) => self.ask_paste(view, text.clone(), window, cx),
             // The view forwards these only with shell integration on;
             // starts and ends need not pair up.
             TerminalEvent::Engine(EngineEvent::Command(command)) => {

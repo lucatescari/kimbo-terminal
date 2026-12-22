@@ -381,6 +381,10 @@ impl TerminalEngine for KimboVtEngine {
         encode_paste_with(text, self.term.paste_options().bracketed, out);
     }
 
+    fn paste_presses_return(&self, text: &str) -> bool {
+        !self.term.paste_options().bracketed && text.contains(['\r', '\n'])
+    }
+
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool {
         encode_mouse_with(
             ev,

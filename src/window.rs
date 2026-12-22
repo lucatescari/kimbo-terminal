@@ -20,6 +20,7 @@ pub(crate) mod open_requests;
 mod opening;
 mod overlays;
 mod pane_ops;
+mod paste_question;
 mod render;
 mod saving;
 mod tab_ops;

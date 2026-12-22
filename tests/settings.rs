@@ -1144,7 +1144,7 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
 
-const GENERAL_ROWS: [&str; 8] = [
+const GENERAL_ROWS: [&str; 9] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
@@ -1153,6 +1153,7 @@ const GENERAL_ROWS: [&str; 8] = [
     "Flash on bell",
     "Play sound on bell",
     "Option key sends Alt",
+    "Ask before pasting several lines",
 ];
 
 /// Settings open at General in the board's window size.
@@ -4070,6 +4071,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Flash on bell",
                 "Play sound on bell",
                 "Option key sends Alt",
+                "Ask before pasting several lines",
             ],
         ),
         SettingsPage::Appearance => (

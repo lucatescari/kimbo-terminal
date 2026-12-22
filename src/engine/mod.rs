@@ -277,6 +277,10 @@ pub trait TerminalEngine: kimbo_core::grid::Grid + Send {
     fn encode_key(&self, key: &KeyInput, out: &mut Vec<u8>) -> bool;
     /// Append a paste, bracketed when the program asked for it.
     fn encode_paste(&self, text: &str, out: &mut Vec<u8>);
+    /// Whether pasting `text` would press Return in the program: it has a
+    /// line break and the program did not ask for bracketed pastes, which
+    /// tell it that the text is not typed.
+    fn paste_presses_return(&self, text: &str) -> bool;
     /// Append a mouse report, if the program's mouse mode asks for this
     /// event. Returns whether it wrote any.
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool;

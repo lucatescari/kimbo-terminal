@@ -126,8 +126,8 @@ impl ConfirmSpec {
         }
     }
 
-    /// A close or quit question: Cancel is the default (a reflexive Enter
-    /// never closes anything), with the `Don't ask again` checkbox, and a
+    /// A close, quit or paste question: Cancel is the default (a reflexive
+    /// Enter never closes or runs anything), with the `Don't ask again` checkbox, and a
     /// click on the scrim cancels.
     pub fn close(copy: ConfirmCopy) -> ConfirmSpec {
         ConfirmSpec {

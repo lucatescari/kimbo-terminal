@@ -51,6 +51,8 @@ pub struct TerminalOptions {
     pub shell_integration: bool,
     /// Whether Option sends Alt or types characters.
     pub option_as_alt: OptionAsAlt,
+    /// Ask before a paste that presses Return in the program.
+    pub confirm_paste: bool,
 }
 
 impl TerminalOptions {
@@ -72,6 +74,7 @@ impl TerminalOptions {
             } else {
                 OptionAsAlt::None
             },
+            confirm_paste: settings.prefs.confirm_paste,
         }
     }
 }

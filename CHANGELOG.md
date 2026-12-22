@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - ⌘+ and ⌘- make the terminal text bigger and smaller in every window, and ⌘0 goes back to the size from Settings. They are also in the View menu.
 - Settings, General has a new switch, "Option key sends Alt", for shortcuts like ⌥B and ⌥F in the shell, Vim and Emacs. It is off, so Option keeps typing characters such as @.
+- Kimbo asks before it pastes several lines into a program that would run each of them right away, such as the old bash that comes with macOS. Most shells and editors take a paste as one piece, and nothing changes there. A switch in Settings, General turns the question off.
 
 ## 2.0.1 - 2026-12-22
 
