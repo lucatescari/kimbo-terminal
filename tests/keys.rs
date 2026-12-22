@@ -682,8 +682,7 @@ fn menu_shape(cx: &mut TestAppContext) -> Vec<(String, Vec<String>)> {
     })
 }
 
-/// The menu bar: the app menu with
-/// About, Settings…, Services and Quit; File, Edit, View and Window. Each
+/// The menu bar: the app menu, File, Edit, View, Window and Help. Each
 /// item shows the shortcut gpui writes onto its `NSMenuItem`, so every key
 /// stays a menu accelerator and none falls through to a macOS default.
 #[gpui::test]
@@ -696,7 +695,11 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                 "Kimbo".to_string(),
                 vec![
                     item("About Kimbo", None),
+                    item("Check for Updates…", None),
                     item("Settings…", Some("cmd-,")),
+                    item("Hide Kimbo", Some("cmd-h")),
+                    item("Hide Others", Some("alt-cmd-h")),
+                    item("Show All", None),
                     item("Quit Kimbo", Some("cmd-q")),
                 ]
             ),
@@ -716,13 +719,17 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     item("Copy", Some("cmd-c")),
                     item("Paste", Some("cmd-v")),
                     item("Select All", Some("cmd-a")),
+                    item("Find…", Some("cmd-f")),
                     item("Next Match", Some("cmd-g")),
                     item("Previous Match", Some("cmd-shift-g")),
+                    item("Clear Buffer", Some("cmd-l")),
                 ]
             ),
             (
                 "View".to_string(),
                 vec![
+                    item("Command Palette", Some("cmd-k")),
+                    item("Projects…", Some("cmd-o")),
                     item("Split Right", Some("cmd-d")),
                     item("Split Down", Some("cmd-shift-d")),
                     item("Actual Size", Some("cmd-0")),
@@ -742,6 +749,14 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     item("Bring All to Front", None),
                 ]
             ),
+            (
+                "Help".to_string(),
+                vec![
+                    item("What's New", None),
+                    item("Kimbo Website", None),
+                    item("GitHub Issues", None),
+                ]
+            ),
         ]
     );
 }
@@ -759,10 +774,15 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
                 "Kimbo".to_string(),
                 s(&[
                     "About Kimbo",
+                    "Check for Updates…",
                     "-",
                     "Settings…",
                     "-",
                     "[Services]",
+                    "-",
+                    "Hide Kimbo",
+                    "Hide Others",
+                    "Show All",
                     "-",
                     "Quit Kimbo",
                 ])
@@ -785,13 +805,19 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
                     "Paste",
                     "Select All",
                     "-",
+                    "Find…",
                     "Next Match",
                     "Previous Match",
+                    "-",
+                    "Clear Buffer",
                 ])
             ),
             (
                 "View".to_string(),
                 s(&[
+                    "Command Palette",
+                    "Projects…",
+                    "-",
                     "Split Right",
                     "Split Down",
                     "-",
@@ -816,6 +842,10 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
                     "Bring All to Front",
                 ])
             ),
+            (
+                "Help".to_string(),
+                s(&["What's New", "-", "Kimbo Website", "GitHub Issues"])
+            ),
         ]
     );
     // Copy, Paste and Select All are the OS's edit actions, so AppKit
@@ -825,6 +855,7 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
         let edit = menus.iter().find(|m| m.name == "Edit").unwrap();
         edit.items
             .iter()
+            .filter(|entry| !matches!(entry, OwnedMenuItem::Separator))
             .map(|entry| match entry {
                 OwnedMenuItem::Action { os_action, .. } => match os_action {
                     Some(OsAction::Copy) => "copy:",
@@ -843,7 +874,8 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
             "copy:",
             "paste:",
             "selectAll:",
-            "not an action",
+            "none",
+            "none",
             "none",
             "none"
         ]
@@ -867,6 +899,10 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         !available(cx, &kimbo::ReopenClosedTab),
         "Reopen Closed Tab with no closed tab"
     );
+    assert!(
+        !available(cx, &kimbo::ShowWhatsNew),
+        "What's New without notes to read"
+    );
     // Copy has a handler, but only while text is selected.
     assert!(!available(cx, &kimbo::Copy), "Copy without a selection");
     for (name, action) in [
@@ -884,8 +920,16 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         ("Minimize", &kimbo::MinimizeWindow),
         ("Show Next Tab", &kimbo::NextTab),
         ("Select All", &kimbo::SelectAll),
-        // The find bar.
         ("Find", &kimbo::Find),
+        ("Clear Buffer", &kimbo::ClearBuffer),
+        ("Command Palette", &kimbo::ToggleCommandPalette),
+        ("Projects…", &kimbo::ToggleProjects),
+        ("Hide Kimbo", &kimbo::Hide),
+        ("Hide Others", &kimbo::HideOthers),
+        ("Show All", &kimbo::ShowAll),
+        ("Check for Updates…", &kimbo::CheckForUpdates),
+        ("Kimbo Website", &kimbo::OpenWebsite),
+        ("GitHub Issues", &kimbo::OpenIssues),
     ] {
         assert!(available(cx, action), "{name} is enabled");
     }
@@ -899,6 +943,40 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-f");
     draw(&mut vcx);
     assert!(available(cx, &FindNext) && available(cx, &FindPrev));
+}
+
+/// The Help menu's links open the project's own pages.
+#[gpui::test]
+async fn help_links_open_the_projects_pages(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.dispatch_action(kimbo::OpenWebsite);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://kimbo.tescari.dev")
+    );
+    vcx.dispatch_action(kimbo::OpenIssues);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal/issues")
+    );
+}
+
+/// ⌘H and ⌥⌘H hide, as in every Mac app: an override in the config does
+/// not take them.
+#[gpui::test]
+fn no_override_takes_the_hide_keys(cx: &mut TestAppContext) {
+    let home = install(cx);
+    write_file(
+        &home,
+        CONFIG,
+        "[keybindings.bindings]\nfind = \"cmd-h\"\nclear = \"cmd-alt-h\"\n",
+    );
+    install_from(cx, &home);
+    assert_menu(cx, "Kimbo", "Hide Kimbo", Some("cmd-h"));
+    assert_menu(cx, "Kimbo", "Hide Others", Some("alt-cmd-h"));
+    assert_menu(cx, "Edit", "Find…", Some("cmd-f"));
+    assert_menu(cx, "Edit", "Clear Buffer", Some("cmd-l"));
 }
 
 /// Every Kimbo window open, newest last.

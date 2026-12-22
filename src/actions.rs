@@ -94,6 +94,21 @@ actions!(
         About,
         /// Bring every Kimbo window forward, the one in front staying in
         /// front (Window > Bring All to Front).
-        BringAllToFront
+        BringAllToFront,
+        /// Hide Kimbo's windows (Kimbo > Hide Kimbo, ⌘H).
+        Hide,
+        /// Hide every other app (Kimbo > Hide Others, ⌥⌘H).
+        HideOthers,
+        /// Show the hidden apps again (Kimbo > Show All).
+        ShowAll,
+        /// Look for an update and show the result in Settings, About
+        /// (Kimbo > Check for Updates).
+        CheckForUpdates,
+        /// Show the newest release notes (Help > What's New).
+        ShowWhatsNew,
+        /// Open Kimbo's website (Help > Kimbo Website).
+        OpenWebsite,
+        /// Open the list of known issues (Help > GitHub Issues).
+        OpenIssues
     ]
 );

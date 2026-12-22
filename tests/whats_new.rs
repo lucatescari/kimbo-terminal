@@ -444,6 +444,21 @@ async fn about_reopens_the_newest_five(cx: &mut TestAppContext) {
     assert!(seen_file(&home).unwrap().contains(&format!("{U}7")));
 }
 
+/// Help > What's New shows the same notes as About's button.
+#[gpui::test]
+async fn the_help_menu_shows_the_newest_notes(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[6, 7]);
+    write_seen(&home, 7);
+    let e = env(srv.base(), &home, 7);
+    cx.update(|cx| kimbo::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    quiet(&mut vcx);
+    vcx.dispatch_action(kimbo::ShowWhatsNew);
+    wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
+    assert_eq!(shown(&mut vcx, handle), Some(versions(&[7, 6])));
+}
+
 /// A folder opened from Finder (or anything else that takes the keys)
 /// closes the launch dialog, but the notes were not read: nothing is
 /// recorded, so they come back next launch.

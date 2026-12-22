@@ -193,6 +193,8 @@ pub static RESERVED: &[(&str, &str)] = &[
     ("cmd-0", "Actual Size"),
     ("cmd-g", "Next Match"),
     ("cmd-shift-g", "Previous Match"),
+    ("cmd-h", "Hide Kimbo"),
+    ("cmd-alt-h", "Hide Others"),
 ];
 
 #[cfg(test)]
@@ -309,9 +311,11 @@ mod tests {
     fn reserved_lists_fixed_keys() {
         assert_eq!(
             RESERVED.len(),
-            19,
-            "9 tabs + 5 named keys + 3 text sizes + 2 match steps"
+            21,
+            "9 tabs + 5 named keys + 3 text sizes + 2 match steps + 2 for hiding"
         );
+        assert!(RESERVED.contains(&("cmd-h", "Hide Kimbo")));
+        assert!(RESERVED.contains(&("cmd-alt-h", "Hide Others")));
         assert!(RESERVED.contains(&("cmd-m", "Minimize")));
         assert!(RESERVED.contains(&("cmd-ctrl-f", "Enter Full Screen")));
         assert!(RESERVED.contains(&("cmd-1", "Switch to tab 1")));

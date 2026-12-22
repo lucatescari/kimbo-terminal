@@ -14,6 +14,12 @@ pub const APP_NAME: &str = "Kimbo";
 /// The HTTP user agent (update feed, theme gallery).
 pub const USER_AGENT: &str = "Kimbo";
 
+/// Kimbo's website.
+pub const WEBSITE_URL: &str = "https://kimbo.tescari.dev";
+
+/// Kimbo's repository on GitHub; its pages are paths under it.
+pub const REPO_URL: &str = "https://github.com/lucatescari/kimbo-terminal";
+
 /// Version reported when the bundle has none (`cargo run`, tests).
 pub const DEV_VERSION: &str = "0.0.0-dev";
 

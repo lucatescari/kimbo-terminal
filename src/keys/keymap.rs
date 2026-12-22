@@ -14,9 +14,9 @@ use gpui::{Action, App, Global, KeyBinding, Menu};
 use crate::data::DataPaths;
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
 use crate::{
-    Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen, ZoomIn, ZoomOut,
-    ZoomReset,
+    Copy, Hide, HideOthers, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
+    ZoomIn, ZoomOut, ZoomReset,
 };
 
 /// The sanitised overrides (id to canonical chord) and the chord every
@@ -193,6 +193,8 @@ fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-8", SelectTab8, None),
         KeyBinding::new("cmd-9", SelectTab9, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-c", Copy, None),

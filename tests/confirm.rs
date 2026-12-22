@@ -1133,6 +1133,11 @@ async fn window_shortcuts_wait_behind_the_question(cx: &mut TestAppContext) {
     keys(cx, b, "cmd-d");
     keys(cx, b, "cmd-t");
     keys(cx, b, "cmd-k");
+    dispatch(cx, b, kimbo::CheckForUpdates);
+    let settings = b
+        .update(cx, |root, _, _| root.settings_view().is_some())
+        .expect("window open");
+    assert!(!settings, "Settings opened behind the question");
     assert_eq!(pane_count(cx, b), 2, "a split opened behind the question");
     assert_eq!(tab_count(cx, b), 1, "a tab opened behind the question");
     let palette = b

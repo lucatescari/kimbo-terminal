@@ -15,7 +15,6 @@ use crate::updater::state::{self as updater, UpdateUi};
 use crate::updater::UpdateError;
 use crate::version;
 
-const REPO: &str = "https://github.com/lucatescari/kimbo-terminal";
 const TAGLINE: &str = "A fast, themeable terminal with a brain.";
 const CHANNEL: &str = "Update channel";
 const UPDATES: &str = "Updates";
@@ -153,7 +152,7 @@ impl About {
             .gap(px(LINKS_GAP))
             .children(LINKS.iter().zip(&self.links_focus).enumerate().map(
                 |(n, ((label, kind, path), focus))| {
-                    let url = format!("{REPO}{path}");
+                    let url = format!("{}{path}", version::REPO_URL);
                     button(
                         SharedString::from(format!("about-link-{n}")),
                         *label,
