@@ -1,5 +1,5 @@
 //! Find in the terminal on the gpui test platform: a search starts at the
-//! oldest match and steps wrap, the current match is scrolled to the
+//! lowest match on screen and steps wrap, the current match is scrolled to the
 //! middle, new output re-runs the search and keeps the current match,
 //! clearing the buffer re-runs the query, highlights stay in the pane that
 //! was searched, and clearing the find removes them.
@@ -214,22 +214,25 @@ fn needles_shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
     });
 }
 
-/// A search starts at the oldest match; Next and Prev wrap; a
-/// new query starts at the previous current match or after it.
+/// A search starts at the lowest match on screen; Next and Prev wrap; a
+/// refined query stays at the current match.
 #[gpui::test]
-async fn restart_picks_oldest_then_steps_wrap(cx: &mut TestAppContext) {
+async fn restart_picks_the_lowest_then_steps_wrap(cx: &mut TestAppContext) {
     install(cx, NEEDLES);
     let (_handle, mut vcx, view) = open(cx).await;
     needles_shown(&mut vcx, &view);
     let q = plain("needle");
 
     let s = find(&mut vcx, &view, &q, FindStep::Restart);
-    assert_eq!((s.current, s.total, s.capped), (Some(0), 3, false));
-    assert_eq!(s.text(), "1/3");
-    assert_eq!(find(&mut vcx, &view, &q, FindStep::Next).text(), "2/3");
-    find(&mut vcx, &view, &q, FindStep::Next);
-    assert_eq!(find(&mut vcx, &view, &q, FindStep::Next).text(), "1/3");
+    assert_eq!((s.current, s.total, s.capped), (Some(2), 3, false));
+    assert_eq!(s.text(), "3/3");
+    assert_eq!(find(&mut vcx, &view, &q, FindStep::Prev).text(), "2/3");
+    let s = find(&mut vcx, &view, &plain("needle "), FindStep::Restart);
+    assert_eq!(s.text(), "2/3", "a refined query stays");
+    assert_eq!(find(&mut vcx, &view, &q, FindStep::Prev).text(), "2/3");
+    find(&mut vcx, &view, &q, FindStep::Prev);
     assert_eq!(find(&mut vcx, &view, &q, FindStep::Prev).text(), "3/3");
+    assert_eq!(find(&mut vcx, &view, &q, FindStep::Next).text(), "1/3");
 
     let s = find(&mut vcx, &view, &plain("needle 3"), FindStep::Restart);
     assert_eq!((s.current, s.total), (Some(0), 1));
@@ -254,10 +257,53 @@ async fn restart_picks_oldest_then_steps_wrap(cx: &mut TestAppContext) {
     };
     let s = find(&mut vcx, &view, &bad, FindStep::Restart);
     assert!(s.bad_pattern);
-    assert_eq!(s.text(), "No matches");
+    assert_eq!(s.text(), "Invalid pattern");
     let s = find(&mut vcx, &view, &plain(""), FindStep::Restart);
     assert!(s.empty);
     assert_eq!(s.text(), "0/0");
+}
+
+/// `count` lines `<word> 1`, `<word> 2` and so on, as a `printf` format.
+fn numbered(word: &str, count: usize) -> String {
+    (1..=count).map(|i| format!("{word} {i}\\n")).collect()
+}
+
+/// 1,200 matches: the last line on screen is found and is the first match
+/// shown, without scrolling away from it.
+#[gpui::test]
+async fn a_capped_find_reaches_the_newest_line(cx: &mut TestAppContext) {
+    install(cx, &numbered("error", 1200));
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "error 1200");
+    let s = find(&mut vcx, &view, &plain("error"), FindStep::Restart);
+    assert_eq!(s.text(), "1000/1000+");
+    let s = find(&mut vcx, &view, &plain("error 1200"), FindStep::Restart);
+    assert_eq!(s.text(), "1/1");
+    find(&mut vcx, &view, &plain("error"), FindStep::Restart);
+    let row = shown(&mut vcx, &view)
+        .iter()
+        .position(|r| r == "error 1200")
+        .expect("the last line is on screen");
+    assert!(match_rows(&mut vcx, &view).contains(&u16::try_from(row).unwrap()));
+    assert_eq!(offset(&mut vcx, &view), 0, "the view stays at the bottom");
+}
+
+/// Scrolled up, a find starts at the lowest match on screen and leaves the
+/// view where it is.
+#[gpui::test]
+async fn a_find_in_a_scrolled_view_starts_on_screen(cx: &mut TestAppContext) {
+    install(cx, &numbered("n", 100));
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "n 100");
+    vcx.update(|_, cx| view.update(cx, |view, _| view.scroll_lines(50)));
+    draw(&mut vcx);
+    assert_eq!(
+        shown(&mut vcx, &view).last().map(String::as_str),
+        Some("n 51")
+    );
+    let s = find(&mut vcx, &view, &plain("n"), FindStep::Restart);
+    assert_eq!(s.text(), "51/100");
+    assert_eq!(offset(&mut vcx, &view), 50, "the view stays");
 }
 
 /// A current match off screen is scrolled to the middle row. (The brief
@@ -300,7 +346,7 @@ async fn new_output_keeps_the_current_match(cx: &mut TestAppContext) {
         ..FindQuery::default()
     };
     find(&mut vcx, &view, &q, FindStep::Restart);
-    let s = find(&mut vcx, &view, &q, FindStep::Next);
+    let s = find(&mut vcx, &view, &q, FindStep::Prev);
     assert_eq!(s.text(), "2/3");
     assert_eq!(match_text(&mut vcx, &view, 1), "needle 2");
     let before = offset(&mut vcx, &view);
@@ -329,6 +375,29 @@ async fn new_output_keeps_the_current_match(cx: &mut TestAppContext) {
     assert_eq!(match_text(&mut vcx, &view, 3), "needle 9");
     assert_eq!(offset(&mut vcx, &view), before, "the viewport stays");
     assert_eq!(seen.get(), 1, "FindUpdated once");
+}
+
+/// A line every 50 ms, for longer than [`kimbo::term_view::FIND_REFRESH`]:
+/// the count follows while the output is still coming.
+#[gpui::test]
+async fn steady_output_does_not_hold_the_refresh_back(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    let s = find(&mut vcx, &view, &plain("needle"), FindStep::Restart);
+    assert_eq!(s.total, 3);
+    for i in 4..14 {
+        let line = format!("needle {i}\\n\n");
+        vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+        wait_row(&mut vcx, &view, &format!("needle {i}"));
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        vcx.run_until_parked();
+    }
+    let total = status(&mut vcx, &view).total;
+    assert!(
+        total >= 9,
+        "after 500 ms of output the find still counts {total} of 13"
+    );
 }
 
 /// Clearing the buffer (⌘L, through the real keymap) re-runs the query:
@@ -481,6 +550,8 @@ async fn cmd_f_opens_types_and_counts(cx: &mut TestAppContext) {
     assert!(field_focused(&mut vcx, &bar), "the field has the keys");
     assert_eq!(count(&mut vcx, &bar), "0/0");
     vcx.simulate_input("needle");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+    vcx.simulate_keystrokes("enter");
     assert_eq!(count(&mut vcx, &bar), "1/3");
     vcx.simulate_keystrokes("enter");
     assert_eq!(count(&mut vcx, &bar), "2/3");
@@ -533,7 +604,7 @@ async fn escape_closes_and_returns_focus(cx: &mut TestAppContext) {
     draw(&mut vcx);
     vcx.simulate_input("needle");
     let bar = open_bar(&mut vcx, handle);
-    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
     assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
     vcx.simulate_keystrokes("escape");
     draw(&mut vcx);
@@ -627,7 +698,7 @@ async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
     vcx.simulate_input("needle");
     vcx.simulate_keystrokes("enter");
     let bar = open_bar(&mut vcx, handle);
-    assert_eq!(count(&mut vcx, &bar), "2/3");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
     vcx.simulate_keystrokes("cmd-f");
     draw(&mut vcx);
     assert!(find_bar(&mut vcx, handle).is_none(), "cmd-f closed it");
@@ -642,7 +713,7 @@ async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
     assert_eq!(field_text(&mut vcx, &bar), "needle");
     let selection = vcx.update(|_, cx| bar.read(cx).field().read(cx).selection());
     assert_eq!(selection, 0..6, "the kept query is selected");
-    assert_eq!(count(&mut vcx, &bar), "1/3", "re-run at once");
+    assert_eq!(count(&mut vcx, &bar), "3/3", "re-run at once");
     assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
     vcx.simulate_input("n");
     assert_eq!(
@@ -650,6 +721,103 @@ async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
         "n",
         "typing replaces the selection"
     );
+}
+
+/// Gives `view`'s terminal the keys with a click on an empty cell.
+fn click_terminal(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
+    let cell = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(30, 10))
+        .expect("drawn");
+    click(vcx, cell.center());
+    assert!(view_focused(vcx, view), "the click focused the terminal");
+}
+
+/// ⌘G and ⌘⇧G step from the field and from the terminal while the bar is
+/// open, and do nothing once it is closed.
+#[gpui::test]
+async fn cmd_g_steps_while_the_bar_is_open(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+    vcx.simulate_keystrokes("cmd-g");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "from the field");
+    vcx.simulate_keystrokes("cmd-shift-g");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+
+    click_terminal(&mut vcx, &view);
+    vcx.simulate_keystrokes("cmd-g cmd-g");
+    assert_eq!(count(&mut vcx, &bar), "2/3", "from the terminal");
+    assert_eq!(status(&mut vcx, &view).current, Some(1), "the pane stepped");
+    vcx.simulate_keystrokes("cmd-shift-g");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert!(view_focused(&mut vcx, &view), "the terminal keeps the keys");
+
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("cmd-g");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "still closed");
+    assert_eq!(status(&mut vcx, &view).total, 0, "nothing searched");
+}
+
+/// With the bar open and the keys in the terminal, ⌘F goes back to the
+/// field and selects the query; with the keys in the field it closes the
+/// bar.
+#[gpui::test]
+async fn cmd_f_returns_to_the_field_before_it_closes(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    vcx.simulate_keystrokes("enter");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+
+    click_terminal(&mut vcx, &view);
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_some(), "still open");
+    assert!(field_focused(&mut vcx, &bar), "the field has the keys");
+    let selection = vcx.update(|_, cx| bar.read(cx).field().read(cx).selection());
+    assert_eq!(selection, 0..6, "the query is selected");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "the match is kept");
+
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "closed");
+    assert!(view_focused(&mut vcx, &view));
+}
+
+/// Every button of the bar says what it does, with its key.
+#[gpui::test]
+async fn the_bar_buttons_have_tooltips(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    for (button, tip) in [
+        ("find-case", "tooltip:Match case"),
+        ("find-regex", "tooltip:Regular expression"),
+        ("find-prev", "tooltip:Previous match (⌘⇧G)"),
+        ("find-next", "tooltip:Next match (⌘G)"),
+        ("find-close", "tooltip:Close find (Esc)"),
+    ] {
+        let at = bounds_of(&mut vcx, button.into()).center();
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        draw(&mut vcx);
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        draw(&mut vcx);
+        assert!(vcx.debug_bounds(tip).is_some(), "{button} shows {tip}");
+        vcx.simulate_mouse_move(gpui::point(px(300.), px(200.)), None, Modifiers::none());
+        draw(&mut vcx);
+    }
 }
 
 /// While open, the bar follows the focused pane.
@@ -683,13 +851,13 @@ async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
     vcx.simulate_input("x");
     let bar = open_bar(&mut vcx, handle);
     assert!(target_is(&mut vcx, &bar, &p));
-    assert_eq!(count(&mut vcx, &bar), "1/2");
+    assert_eq!(count(&mut vcx, &bar), "2/2");
 
     // ⌘→ (FocusPaneRight; in the field cmd-right is End, so dispatched).
     vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo::FocusPaneRight), cx));
     draw(&mut vcx);
     assert!(target_is(&mut vcx, &bar, &q), "the bar follows to Q");
-    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
     assert!(
         match_rows(&mut vcx, &p).is_empty(),
         "P's highlights are cleared"
@@ -701,7 +869,7 @@ async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
         .expect("drawn");
     click(&mut vcx, p_cell.center());
     assert!(target_is(&mut vcx, &bar, &p), "a click on P brings it back");
-    assert_eq!(count(&mut vcx, &bar), "1/2");
+    assert_eq!(count(&mut vcx, &bar), "2/2");
     assert!(match_rows(&mut vcx, &q).is_empty());
 
     vcx.simulate_keystrokes("cmd-t");
@@ -720,12 +888,12 @@ async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-1");
     draw(&mut vcx);
     assert!(target_is(&mut vcx, &bar, &p), "cmd-1 brings P back");
-    assert_eq!(count(&mut vcx, &bar), "1/2");
+    assert_eq!(count(&mut vcx, &bar), "2/2");
 
     vcx.simulate_keystrokes("cmd-w");
     draw(&mut vcx);
     assert!(target_is(&mut vcx, &bar, &q), "closing P targets Q");
-    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
 }
 
 /// A press on the find bar is a press in its pane (the bar is a child of
@@ -783,11 +951,11 @@ async fn click_on_the_find_bar_keeps_its_pane_and_the_keys(cx: &mut TestAppConte
 }
 
 /// A regular expression that does not compile shows the bar's invalid
-/// state (`No matches`, with the status flagged), highlights
+/// state (`Invalid pattern`, with the status flagged), highlights
 /// nothing, and steps and edits go on without a crash; a pattern that
 /// compiles again counts again.
 #[gpui::test]
-async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
+async fn invalid_regex_says_so_and_recovers(cx: &mut TestAppContext) {
     install(cx, NEEDLE_LINES);
     let (handle, mut vcx, view) = open(cx).await;
     wait_row(&mut vcx, &view, "d");
@@ -798,7 +966,7 @@ async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
     click(&mut vcx, regex.center());
     assert!(vcx.update(|_, cx| bar.read(cx).query(cx).regex), "regex on");
     vcx.simulate_input("needle (");
-    assert_eq!(count(&mut vcx, &bar), "No matches");
+    assert_eq!(count(&mut vcx, &bar), "Invalid pattern");
     assert!(
         vcx.update(|_, cx| bar.read(cx).status().bad_pattern),
         "the bar knows the pattern is invalid"
@@ -807,11 +975,11 @@ async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
     assert!(match_rows(&mut vcx, &view).is_empty(), "no highlights");
     vcx.simulate_keystrokes("enter");
     vcx.simulate_keystrokes("shift-enter");
-    assert_eq!(count(&mut vcx, &bar), "No matches", "steps do nothing");
+    assert_eq!(count(&mut vcx, &bar), "Invalid pattern", "steps do nothing");
     assert_eq!(offset(&mut vcx, &view), 0);
     vcx.simulate_keystrokes("backspace backspace");
     assert_eq!(field_text(&mut vcx, &bar), "needle");
-    assert_eq!(count(&mut vcx, &bar), "1/3", "a valid pattern counts again");
+    assert_eq!(count(&mut vcx, &bar), "3/3", "a valid pattern counts again");
     assert!(!status(&mut vcx, &view).bad_pattern);
     assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
 }
@@ -833,7 +1001,7 @@ async fn palette_find_row_opens_the_bar(cx: &mut TestAppContext) {
     let bar = open_bar(&mut vcx, handle);
     assert!(field_focused(&mut vcx, &bar));
     vcx.simulate_input("needle");
-    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
 }
 
 #[gpui::test]
@@ -889,7 +1057,7 @@ async fn two_windows_have_their_own_bars(cx: &mut TestAppContext) {
     vcx_a.simulate_input("needle");
     let bar_a = open_bar(&mut vcx_a, a);
     assert_ne!(bar_a, bar_b);
-    assert_eq!(count(&mut vcx_a, &bar_a), "1/3");
+    assert_eq!(count(&mut vcx_a, &bar_a), "3/3");
     assert_eq!(field_text(&mut vcx_b, &bar_b), "", "B's field is untouched");
     assert_eq!(count(&mut vcx_b, &bar_b), "0/0");
     assert!(match_rows(&mut vcx_b, &view_b).is_empty());

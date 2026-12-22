@@ -274,7 +274,7 @@ fn dimmed_pane_dims_its_selection() {
     }
 }
 
-/// Rows "a  b", "a  b", searched for "a  b": the oldest match is the
+/// Rows "a  b", "a  b", searched for "a  b": the lowest match is the
 /// current one, so a blank in it is `match-current`; a blank in the other
 /// match is `match` over `bg`. The current match is selected too;
 /// the selection colour does not cover it.
@@ -293,13 +293,13 @@ fn match_and_current_match_colours() {
         find(&mut cx, &view, "a  b");
         let image = capture(&mut cx, window);
         assert_within(
-            pixel(&image, scale, cell_at(&mut cx, &view, 1, 0).center()),
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 1).center()),
             composite(t.find_match_current, bg),
             1,
             &format!("{slug}: a blank in the current match"),
         );
         assert_within(
-            pixel(&image, scale, cell_at(&mut cx, &view, 1, 1).center()),
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 0).center()),
             composite(t.find_match, bg),
             1,
             &format!("{slug}: a blank in the other match"),
@@ -625,6 +625,72 @@ fn find_bar_look() {
     }
 }
 
+/// The bar with a regular expression that does not compile: the message
+/// left of `Aa` is `red`, and the field left of it still shows the query.
+/// `KIMBO_SHOTS=<dir>` saves the bar of each theme.
+fn find_bar_shows_an_invalid_pattern() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("findbad-{slug}"), "\\033[?25lneedle");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        let views = pane_views(&mut cx, window);
+        wait_for(&mut cx, window, &views, "needle");
+        dispatch(&mut cx, window, kimbo::Find);
+        let bar = cx
+            .update(|cx| window.read(cx).expect("window open").find_bar().cloned())
+            .expect("the find bar was made");
+        cx.update(|cx| {
+            let field = bar.read(cx).field().clone();
+            field.update(cx, |field, cx| field.set_text("(ab", cx));
+        });
+        dispatch(&mut cx, window, kimbo::term_view::find_bar::ToggleRegex);
+        let _ = capture(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let (bar_box, case) = cx.update(|cx| {
+            let boxes = bar.read(cx).boxes();
+            (boxes.bar.get().unwrap(), boxes.case.get().unwrap())
+        });
+        let device = |v: Pixels| (f32::from(v) * scale) as u32;
+        if let Some(dir) = std::env::var_os("KIMBO_SHOTS") {
+            image::imageops::crop_imm(
+                &image,
+                device(bar_box.left()),
+                device(bar_box.top()),
+                device(bar_box.size.width),
+                device(bar_box.size.height),
+            )
+            .to_image()
+            .save(std::path::Path::new(&dir).join(format!("find-invalid-{slug}.png")))
+            .expect("shot saved");
+        }
+        let near = |p: [u8; 4], c: [u8; 4]| (0..3).all(|i| p[i].abs_diff(c[i]) <= 30);
+        let surface = composite(theme.tokens.surface, composite(theme.tokens.bg, CLEAR));
+        let red = composite(theme.tokens.ansi[1], surface);
+        let rows = device(bar_box.top() + px(8.0))..device(bar_box.bottom() - px(8.0));
+        let columns = |from: Pixels, to: Pixels, is: &dyn Fn([u8; 4]) -> bool| {
+            (device(from)..device(to))
+                .filter(|&x| rows.clone().any(|y| is(image.get_pixel(x, y).0)))
+                .collect::<Vec<_>>()
+        };
+        let message = columns(bar_box.left(), case.left(), &|p| near(p, red));
+        let first = *message.first().expect("a red message");
+        let width = (message[message.len() - 1] - first) as f32 / scale;
+        assert!(width > 90.0, "{slug}: the message is {width} px wide");
+        // The query starts after the icon.
+        let query = columns(
+            bar_box.left() + px(34.0),
+            px(first as f32 / scale - 4.0),
+            &|p| !near(p, surface),
+        );
+        assert!(!query.is_empty(), "{slug}: the field shows no text");
+        let shown = (query[query.len() - 1] - query[0]) as f32 / scale;
+        assert!(shown > 15.0, "{slug}: only {shown} px of the query show");
+    }
+}
+
 /// WCAG relative luminance of an sRGB pixel.
 fn luminance(p: [u8; 4]) -> f32 {
     let lin = |c: u8| {
@@ -769,7 +835,7 @@ fn selection_is_under_the_text() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 9] = [
+    let tests: [(&str, fn()); 10] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -794,6 +860,10 @@ fn main() -> ExitCode {
         ),
         ("drop_target_look", drop_target_look),
         ("find_bar_look", find_bar_look),
+        (
+            "find_bar_shows_an_invalid_pattern",
+            find_bar_shows_an_invalid_pattern,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

@@ -716,6 +716,8 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     item("Copy", Some("cmd-c")),
                     item("Paste", Some("cmd-v")),
                     item("Select All", Some("cmd-a")),
+                    item("Next Match", Some("cmd-g")),
+                    item("Previous Match", Some("cmd-shift-g")),
                 ]
             ),
             (
@@ -776,7 +778,17 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
                     "Reopen Closed Tab",
                 ])
             ),
-            ("Edit".to_string(), s(&["Copy", "Paste", "Select All"])),
+            (
+                "Edit".to_string(),
+                s(&[
+                    "Copy",
+                    "Paste",
+                    "Select All",
+                    "-",
+                    "Next Match",
+                    "Previous Match",
+                ])
+            ),
             (
                 "View".to_string(),
                 s(&[
@@ -825,7 +837,19 @@ fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
             })
             .collect::<Vec<_>>()
     });
-    assert_eq!(edit_os_actions, vec!["copy:", "paste:", "selectAll:"]);
+    assert_eq!(
+        edit_os_actions,
+        vec![
+            "copy:",
+            "paste:",
+            "selectAll:",
+            "not an action",
+            "none",
+            "none"
+        ]
+    );
+    assert_menu(cx, "Edit", "Next Match", Some("cmd-g"));
+    assert_menu(cx, "Edit", "Previous Match", Some("cmd-shift-g"));
 }
 
 /// gpui validates every menu item with `is_action_available`: an item
@@ -868,6 +892,13 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-a");
     draw(&mut vcx);
     assert!(available(cx, &kimbo::Copy), "Copy with a selection");
+
+    // Stepping through matches needs an open find bar.
+    use kimbo::term_view::find_bar::{FindNext, FindPrev};
+    assert!(!available(cx, &FindNext) && !available(cx, &FindPrev));
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(available(cx, &FindNext) && available(cx, &FindPrev));
 }
 
 /// Every Kimbo window open, newest last.

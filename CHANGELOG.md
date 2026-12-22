@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ⌘-clicking a file in the terminal never starts a program. Apps and scripts that would run are shown in Finder instead, also when they hide behind the name of a document. A link Kimbo refuses to open now says so.
 - Links that programs such as `ls --hyperlink`, eza and Claude Code put on file names now open.
 - File paths in the output of Claude Code and similar tools are links now, for example the one in `Update(src/main.rs)`. Paths with a line range, in Markdown links, in git diffs and inside drawn boxes work too.
+- ⌘G and ⌘⇧G go to the next and previous match while the find bar is open, also when you type in the terminal. They are in the Edit menu too.
+- The buttons of the find bar have tooltips.
+
+### Changed
+
+- Find starts at the match nearest the bottom of what is on screen, no longer at the oldest one.
+- ⌘F goes back to the search field when the find bar is open and you are in the terminal. In the search field it still closes the bar.
+
+### Fixed
+
+- Find now reaches the newest output when a word appears more than 1000 times. It used to stop after the oldest 1000 matches.
+- The matches and their count in Find stay current while a program keeps printing.
+- Find says "Invalid pattern" when a regular expression has a mistake. It used to say "No matches".
 
 ## 2.1.1 - 2026-12-22
 

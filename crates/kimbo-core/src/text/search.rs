@@ -1,10 +1,15 @@
-//! Search in the buffer: a query over every logical line, oldest first.
+//! Search in the buffer: a query over every logical line, from the newest
+//! line up.
 //!
 //! Each soft-wrapped run is joined once ([`logical_line`] with no row cap)
 //! and searched with one compiled regex (plain text is escaped), so a match
 //! can span wrapped rows and wide characters. Byte offsets map back to cells
 //! through [`LogicalLine::cells`]. Zero-length matches are skipped and the
-//! search stops at the limit, so no query can run away.
+//! search stops after the line that passes the limit, so no query can run
+//! away.
+
+use std::collections::VecDeque;
+use std::time::Duration;
 
 use regex::RegexBuilder;
 
@@ -13,6 +18,20 @@ use crate::grid::Grid;
 
 /// Most matches a search collects; the count shows `1000+` past it.
 pub const MATCH_LIMIT: usize = 1000;
+
+/// How long after new output an open search runs again, unless the last
+/// one was slow ([`refresh_delay`]).
+pub const FIND_REFRESH: Duration = Duration::from_millis(200);
+
+/// The longest wait of [`refresh_delay`].
+const SLOWEST_REFRESH: Duration = Duration::from_secs(5);
+
+/// How long after new output an open search runs again, when the last run
+/// took `last`. A search holds up drawing, so while output keeps coming it
+/// may take about a tenth of the time.
+pub fn refresh_delay(last: Duration) -> Duration {
+    last.saturating_mul(10).clamp(FIND_REFRESH, SLOWEST_REFRESH)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FindQuery {
@@ -32,7 +51,7 @@ pub struct Match {
 pub struct FindResults {
     /// Oldest first.
     pub matches: Vec<Match>,
-    /// The search stopped at the limit; there may be more.
+    /// There are older matches that the limit left out.
     pub capped: bool,
 }
 
@@ -41,8 +60,9 @@ pub enum FindError {
     BadPattern(String),
 }
 
-/// Every match of `query`, oldest first, at most `limit`. An empty query
-/// finds nothing. A pattern that does not compile is an error.
+/// The matches of `query`, oldest first; of more than `limit`, the newest.
+/// An empty query finds nothing. A pattern that does not compile is an
+/// error.
 pub fn find_all(
     engine: &dyn Grid,
     query: &FindQuery,
@@ -62,26 +82,32 @@ pub fn find_all(
         .build()
         .map_err(|e| FindError::BadPattern(e.to_string()))?;
 
-    let mut y = -(engine.history_len() as isize);
-    let bottom = engine.size().1 as isize - 1;
-    while y <= bottom {
+    let oldest = -(engine.history_len() as isize);
+    let mut y = engine.size().1 as isize - 1;
+    let mut in_line = VecDeque::new();
+    while y >= oldest && !results.capped {
         let Some(line) = logical_line(engine, y, usize::MAX) else {
-            y += 1;
+            y -= 1;
             continue;
         };
-        y = line.last_y + 1;
+        y = line.first_y - 1;
+        let room = limit - results.matches.len();
+        in_line.clear();
+        for m in re.find_iter(&line.text).filter(|m| !m.is_empty()) {
+            in_line.push_back(m.range());
+            if in_line.len() > room {
+                in_line.pop_front();
+                results.capped = true;
+            }
+        }
+        if in_line.is_empty() {
+            continue;
+        }
         // Byte offset of each char, to turn match bytes into char indices.
         let starts: Vec<usize> = line.text.char_indices().map(|(i, _)| i).collect();
         let char_at = |byte: usize| starts.partition_point(|&s| s <= byte).saturating_sub(1);
-        for m in re.find_iter(&line.text) {
-            if m.is_empty() {
-                continue;
-            }
-            if results.matches.len() >= limit {
-                results.capped = true;
-                return Ok(results);
-            }
-            let (a, b) = (char_at(m.start()), char_at(m.end() - 1));
+        for m in in_line.iter().rev() {
+            let (a, b) = (char_at(m.start), char_at(m.end - 1));
             let (Some(&first), Some(&last)) = (line.cells.get(a), line.cells.get(b)) else {
                 continue;
             };
@@ -90,12 +116,55 @@ pub fn find_all(
             }
         }
     }
+    results.matches.reverse();
     Ok(results)
+}
+
+/// The match a new query starts at, with `bottom` the last row on screen:
+/// the match that starts where `previous` did (the query was only
+/// refined), else the last one starting on screen or above it, else the
+/// first one below. `None` without matches.
+pub fn start_at(
+    engine: &dyn Grid,
+    results: &FindResults,
+    previous: Option<Match>,
+    bottom: isize,
+) -> Option<usize> {
+    let start = |m: &Match| locate(engine, m.start);
+    let previous = previous.as_ref().and_then(start);
+    let same = previous.and_then(|p| results.matches.iter().position(|m| start(m) == Some(p)));
+    same.or_else(|| {
+        results
+            .matches
+            .iter()
+            .rposition(|m| start(m).is_some_and(|s| s.y <= bottom))
+    })
+    .or_else(|| (!results.matches.is_empty()).then_some(0))
+}
+
+/// The current match after the same query ran again over changed text:
+/// `old` while it is still there, else the first match after it, else the
+/// last one before it. An `old` whose row is gone from the history gives
+/// the oldest match. Without an `old`, as [`start_at`].
+pub fn resume_at(
+    engine: &dyn Grid,
+    results: &FindResults,
+    old: Option<Match>,
+    bottom: isize,
+) -> Option<usize> {
+    let Some(old) = old else {
+        return start_at(engine, results, None, bottom);
+    };
+    let last = results.matches.len().checked_sub(1)?;
+    let Some(at) = locate(engine, old.start) else {
+        return Some(0);
+    };
+    first_at_or_after(engine, results, at).or(Some(last))
 }
 
 /// The index of the first match starting at or after `p`, or `None` when
 /// every match is before it.
-pub fn first_at_or_after(engine: &dyn Grid, results: &FindResults, p: GridPoint) -> Option<usize> {
+fn first_at_or_after(engine: &dyn Grid, results: &FindResults, p: GridPoint) -> Option<usize> {
     results
         .matches
         .iter()
@@ -235,6 +304,80 @@ mod tests {
         }
     }
 
+    /// 1,500 matches on 1,500 lines: the cap leaves out the oldest 500, so
+    /// the last line is found, and the order is still oldest first.
+    #[test]
+    fn a_capped_search_keeps_the_newest_matches() {
+        let text: String = (1..=1500).map(|i| format!("\r\nerror {i}")).collect();
+        for e in fed(80, 5, 2000, &text) {
+            let r = find_all(&*e, &q("error", false, false), MATCH_LIMIT).unwrap();
+            assert_eq!((r.matches.len(), r.capped), (1000, true));
+            let row = |m: &Match| {
+                let y = locate(&*e, m.start).unwrap().y;
+                logical_line(&*e, y, 0).unwrap().text
+            };
+            assert_eq!(row(&r.matches[0]), "error 501");
+            assert_eq!(row(&r.matches[999]), "error 1500");
+        }
+    }
+
+    /// The cap falls inside one wrapped line: its last matches stay, and
+    /// the older line above it is left out.
+    #[test]
+    fn a_cap_inside_a_wrapped_line_keeps_its_end() {
+        for e in fed(4, 5, 100, "x\r\nxaxaxaxaxx") {
+            let r = find_all(&*e, &q("x", false, false), 3).unwrap();
+            assert!(r.capped);
+            assert_eq!(
+                cells(&*e, &r),
+                vec![((2, 2), (2, 2)), ((3, 0), (3, 0)), ((3, 1), (3, 1))]
+            );
+        }
+    }
+
+    /// Rows 0 to 4 hold "ab", "a", "x", "ab", "a".
+    #[test]
+    fn a_new_query_starts_near_the_bottom_of_the_screen() {
+        for e in fed(20, 5, 100, "ab\r\na\r\nx\r\nab\r\na") {
+            let find = |text| find_all(&*e, &q(text, false, false), MATCH_LIMIT).unwrap();
+            let a = find("a");
+            assert_eq!(start_at(&*e, &a, None, 4), Some(3), "the lowest");
+            assert_eq!(start_at(&*e, &a, None, 3), Some(2), "the lowest on screen");
+            assert_eq!(start_at(&*e, &a, None, 2), Some(1), "the nearest above");
+            let x = find("x");
+            assert_eq!(start_at(&*e, &x, None, 1), Some(0), "only one below");
+            let ab = find("ab");
+            let first = Some(a.matches[0]);
+            assert_eq!(start_at(&*e, &ab, first, 4), Some(0), "refined in place");
+            let gone = Some(a.matches[1]);
+            assert_eq!(start_at(&*e, &ab, gone, 4), Some(1), "no longer a match");
+            assert_eq!(start_at(&*e, &find("zz"), first, 4), None);
+        }
+    }
+
+    #[test]
+    fn a_repeated_query_keeps_its_place() {
+        for e in fed(20, 5, 100, "ab\r\na\r\nx\r\nab\r\na") {
+            let find = |text| find_all(&*e, &q(text, false, false), MATCH_LIMIT).unwrap();
+            let (a, ab) = (find("a"), find("ab"));
+            let old = |ix: usize| Some(a.matches[ix]);
+            assert_eq!(resume_at(&*e, &a, old(1), 4), Some(1), "still there");
+            assert_eq!(resume_at(&*e, &ab, old(1), 4), Some(1), "the next one");
+            assert_eq!(resume_at(&*e, &ab, old(3), 4), Some(1), "the last before");
+            assert_eq!(resume_at(&*e, &a, None, 3), Some(2), "none before");
+            assert_eq!(resume_at(&*e, &find("zz"), old(0), 4), None);
+        }
+        for mut e in fed(20, 2, 2, "a\r\na\r\na\r\na") {
+            let old = find_all(&*e, &q("a", false, false), MATCH_LIMIT)
+                .unwrap()
+                .matches[0];
+            e.feed("\r\na".repeat(300).as_bytes());
+            assert_eq!(locate(&*e, old.start), None, "setup: the row is gone");
+            let r = find_all(&*e, &q("a", false, false), MATCH_LIMIT).unwrap();
+            assert_eq!(resume_at(&*e, &r, Some(old), 1), Some(0));
+        }
+    }
+
     #[test]
     fn first_at_or_after_and_step_wrap() {
         for e in fed(20, 5, 100, "x\r\nx\r\nx") {
@@ -253,6 +396,15 @@ mod tests {
         assert_eq!(step(None, 3, false), Some(2));
         assert_eq!(step(None, 3, true), Some(0));
         assert_eq!(step(None, 0, true), None);
+    }
+
+    #[test]
+    fn a_slow_search_waits_longer_before_the_next() {
+        let ms = Duration::from_millis;
+        assert_eq!(refresh_delay(ms(0)), ms(200));
+        assert_eq!(refresh_delay(ms(20)), ms(200));
+        assert_eq!(refresh_delay(ms(60)), ms(600));
+        assert_eq!(refresh_delay(ms(3000)), ms(5000));
     }
 
     #[test]
