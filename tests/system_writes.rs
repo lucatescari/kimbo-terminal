@@ -138,15 +138,15 @@ fn only_an_app_bundle_is_a_target() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// A `latest.json` for `version`'s tarball (the test fixture).
-fn latest_json(version: &str) -> Vec<u8> {
+/// A `latest.json` saying `version`, signed for the tarball `fixture`.
+fn latest_json(version: &str, fixture: &str) -> Vec<u8> {
     serde_json::json!({
         "version": format!("v{version}"),
         "notes": "notes",
         "pub_date": "2026-12-15T10:00:00Z",
         "platforms": {
             "darwin-aarch64": {
-                "signature": us::sig_b64("app-1.3.0.tar.gz.sig"),
+                "signature": us::sig_b64(&format!("{fixture}.sig")),
                 "url": format!(
                     "https://github.com/lucatescari/kimbo-terminal/releases/download/v{version}/Kimbo.app.tar.gz"
                 ),
@@ -158,20 +158,19 @@ fn latest_json(version: &str) -> Vec<u8> {
 }
 
 fn tar_server(manifest_version: &str) -> us::UpServer {
-    tar_server_with(
-        manifest_version,
-        us::Route::Body(us::read_fixture("app-1.3.0.tar.gz")),
-    )
+    let fixture = "app-1.3.0.tar.gz";
+    let route = us::Route::Body(us::read_fixture(fixture));
+    tar_server_with(manifest_version, fixture, route)
 }
 
-/// `latest.json` saying `manifest_version`, its tarball URL serving the
-/// 1.3.0 fixture through `route` (a manifest may lie about the version).
-fn tar_server_with(manifest_version: &str, route: us::Route) -> us::UpServer {
+/// `latest.json` saying `manifest_version`, its tarball URL serving
+/// `fixture` through `route` (a manifest may lie about the version).
+fn tar_server_with(manifest_version: &str, fixture: &str, route: us::Route) -> us::UpServer {
     let tarball = format!("v{manifest_version}/Kimbo.app.tar.gz");
     us::UpServer::start(vec![
         (
             "latest.json",
-            us::Route::Body(latest_json(manifest_version)),
+            us::Route::Body(latest_json(manifest_version, fixture)),
         ),
         (tarball.as_str(), route),
     ])
@@ -331,17 +330,19 @@ fn print_marker(
     }
 }
 
-/// Running 1.4.0, stable is 1.3.0: a check finds nothing, Reinstall latest
-/// stable installs 1.3.0 anyway and restarts.
+/// Running 2.1.0, stable is 2.0.1: a check finds nothing, Reinstall latest
+/// stable installs 2.0.1 anyway and restarts.
 #[gpui::test]
 async fn reinstall_stable_allows_downgrade(cx: &mut TestAppContext) {
-    let server = tar_server("1.3.0");
+    let fixture = "app-2.0.1.tar.gz";
+    let route = us::Route::Body(us::read_fixture(fixture));
+    let server = tar_server_with("2.0.1", fixture, route);
     let base = server.base();
     let root = us::temp_dir("bundle");
-    let bundle = make_bundle(&root, "1.4.0");
+    let bundle = make_bundle(&root, "2.1.0");
     let for_env = bundle.clone();
     us::install_app(cx, move |home| {
-        let mut env = us::env_for(&base, home, "1.4.0");
+        let mut env = us::env_for(&base, home, "2.1.0");
         env.bundle = Some(for_env);
         env
     });
@@ -354,8 +355,62 @@ async fn reinstall_stable_allows_downgrade(cx: &mut TestAppContext) {
     vcx.update(|_, cx| kimbo::updater::state::reinstall_stable(cx));
     us::wait_until(&mut vcx, "the restart", |_| restarted.borrow().is_some());
     assert_eq!(restarted.borrow().clone(), Some(Some(bundle.clone())));
-    assert_eq!(version_of(&bundle), "1.3.0", "downgraded");
+    assert_eq!(version_of(&bundle), "2.0.1", "downgraded");
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// The stable feed names a Kimbo 1 release, correctly signed: Reinstall
+/// latest stable refuses it before the download.
+#[gpui::test]
+async fn reinstall_stable_refuses_kimbo_1(cx: &mut TestAppContext) {
+    let server = tar_server("1.3.0");
+    let base = server.base();
+    let root = us::temp_dir("bundle");
+    let bundle = make_bundle(&root, "2.1.2");
+    let for_env = bundle.clone();
+    us::install_app(cx, move |home| {
+        let mut env = us::env_for(&base, home, "2.1.2");
+        env.bundle = Some(for_env);
+        env
+    });
+    let restarted = watch_restart(cx);
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo::updater::state::reinstall_stable(cx));
+    us::wait_until(&mut vcx, "the end of it", |vcx| {
+        restarted.borrow().is_some() || matches!(us::status(vcx), UpdateUi::Failed(_))
+    });
+    assert_eq!(version_of(&bundle), "2.1.2", "the app is unchanged");
+    assert_eq!(server.hits("v1.3.0/Kimbo.app.tar.gz"), 0, "no download");
+    assert!(
+        matches!(
+            us::status(&mut vcx),
+            UpdateUi::Failed(UpdateError::Manifest(_))
+        ),
+        "{:?}",
+        us::status(&mut vcx)
+    );
+    assert!(restarted.borrow().is_none(), "no restart");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The stable feed names a newer pre-release: someone on the stable
+/// channel is not offered it.
+#[gpui::test]
+async fn the_stable_channel_refuses_a_pre_release(cx: &mut TestAppContext) {
+    let server = tar_server("2.1.2-unstable.1");
+    let base = server.base();
+    us::install_app(cx, |home| us::env_for(&base, home, "2.1.1"));
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the answer", |vcx| !us::status(vcx).busy());
+    assert!(
+        matches!(
+            us::status(&mut vcx),
+            UpdateUi::Failed(UpdateError::Manifest(_))
+        ),
+        "{:?}",
+        us::status(&mut vcx)
+    );
 }
 
 /// Not running from an app bundle (tests, `cargo run`): the install is
@@ -533,6 +588,7 @@ async fn a_refused_reinstall_does_not_install_later(cx: &mut TestAppContext) {
     let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let server = tar_server_with(
         "1.3.0",
+        "app-1.3.0.tar.gz",
         us::Route::Gated(us::read_fixture("app-1.3.0.tar.gz"), gate.clone()),
     );
     let base = server.base();

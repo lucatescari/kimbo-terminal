@@ -34,3 +34,9 @@ shell can be picked up, then update the sha256 here and in the tests.
   sha256 `0a708886412c77453e18643841ac89a32d0e4cd79fb4f5bf63f583fa3f6d8fbf`.
 - `app-1.3.0.tar.gz.sig`: its signature by the test key, from
   `tauri signer sign -f test.key -p kimbo-test app-1.3.0.tar.gz`.
+- `app-2.0.1.tar.gz`: the same app with `CFBundleShortVersionString` 2.0.1,
+  packed the same way.
+  sha256 `2e3640352ed771dc1ce1e9f8015eb186a97b56aee99a269ae9be012ee8df4f8f`.
+- `app-2.0.1.tar.gz.sig`: its signature by the test key, from
+  `KIMBO_UPDATER_KEY_PASSWORD=kimbo-test sign-update sign test.key app-2.0.1.tar.gz 2.0.1`
+  (`tools/sign-update`).

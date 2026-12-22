@@ -16,7 +16,7 @@ use gpui::App;
 use crate::updater::manifest;
 use crate::updater::state::PathFn;
 use crate::updater::verify::Verified;
-use crate::updater::UpdateError;
+use crate::updater::{Channel, UpdateError};
 
 fn install_error(detail: impl Into<String>) -> UpdateError {
     UpdateError::Install(detail.into())
@@ -24,11 +24,13 @@ fn install_error(detail: impl Into<String>) -> UpdateError {
 
 /// What the staged app must be: its `CFBundleShortVersionString` the
 /// release's version (newer than the running one unless a downgrade was
-/// asked for) and its `CFBundleIdentifier` the channel's.
+/// asked for, and one [`manifest::refusal`] lets through) and its
+/// `CFBundleIdentifier` the channel's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expect {
     pub version: String,
     pub current: String,
+    pub channel: Channel,
     pub allow_downgrade: bool,
     pub bundle_id: String,
 }
@@ -147,6 +149,9 @@ fn check_staged(app: &Path, expect: &Expect) -> Result<(), UpdateError> {
             "the update is version {version}, not {}",
             expect.version
         )));
+    }
+    if let Some(reason) = manifest::refusal(&version, expect.channel, expect.allow_downgrade) {
+        return Err(install_error(reason));
     }
     let offered = if expect.allow_downgrade {
         manifest::is_newer_allow_downgrade(&version, &expect.current)
@@ -349,4 +354,51 @@ pub fn restart_into(cx: &mut App, bundle: PathBuf) {
     sweep(cx);
     cx.set_restart_path(bundle);
     cx.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the staged app says about itself is checked too, not only the
+    /// manifest.
+    #[test]
+    fn a_staged_app_the_channel_may_not_bring_is_refused() {
+        let root = std::env::temp_dir().join(format!("kimbo-staged-{}", std::process::id()));
+        let check = |version: &str, channel, allow_downgrade| {
+            let app = root.join(format!("{version}.app"));
+            std::fs::create_dir_all(app.join("Contents")).unwrap();
+            std::fs::write(
+                app.join("Contents/Info.plist"),
+                format!(
+                    "<plist><dict><key>CFBundleShortVersionString</key><string>{version}</string>\
+                     <key>CFBundleIdentifier</key><string>com.kimbo.terminal</string></dict></plist>"
+                ),
+            )
+            .unwrap();
+            check_staged(
+                &app,
+                &Expect {
+                    version: version.into(),
+                    current: "2.1.1".into(),
+                    channel,
+                    allow_downgrade,
+                    bundle_id: "com.kimbo.terminal".into(),
+                },
+            )
+        };
+        assert_eq!(check("2.0.1", Channel::Stable, true), Ok(()));
+        assert_eq!(check("2.1.2-unstable.1", Channel::Unstable, false), Ok(()));
+        assert_eq!(
+            check("1.2.8", Channel::Stable, true),
+            Err(install_error("version 1.2.8 is older than 2.0.0"))
+        );
+        assert_eq!(
+            check("2.1.2-unstable.1", Channel::Stable, false),
+            Err(install_error(
+                "version 2.1.2-unstable.1 is not a stable release"
+            ))
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
