@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Kimbo uses less memory with long histories. The tab in front and tabs with a program that never stops printing, such as Claude at work, now keep their history compressed too, not only quiet tabs in the background.
-- The app is about 15 % smaller, at the same speed.
+- The app is about 15 % smaller.
+- Large output, such as a long log, comes in about 45 % faster.
 
 ## 2.0.1 - 2026-12-22
 
