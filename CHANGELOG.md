@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Closing a pane while its program prints a lot can no longer leave a dead entry in the list of processes until Kimbo quits.
+
 ## 2.2.1 - 2026-12-22
 
 ### Added

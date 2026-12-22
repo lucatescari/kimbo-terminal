@@ -4115,7 +4115,7 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {
         SettingsPage::General => (
-            &["Startup", "Bell and notifications", "Keyboard"],
+            &["Startup", "Bell and notifications", "Keyboard", "Files"],
             &[
                 "Open on launch",
                 "Default shell",
