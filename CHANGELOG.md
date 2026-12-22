@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-22
+
 ### Added
 
 - ⌘+ and ⌘- make the terminal text bigger and smaller in every window, and ⌘0 goes back to the size from Settings. They are also in the View menu.

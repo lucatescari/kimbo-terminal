@@ -2,6 +2,17 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.1.0
+Kimbo: I learned some new things!
+
+This version adds a few things people expect from a good terminal, and makes Kimbo smaller and faster.
+
+- ⌘+ and ⌘- change the size of the terminal text, and ⌘0 brings it back.
+- Kimbo asks before it pastes several lines into a program that would run each of them right away.
+- Programs can send you notifications, for example when a build is done. A click brings you to the right pane.
+- Option can work as Alt for shortcuts in the shell, Vim and Emacs. Turn it on in Settings, General.
+- Large output comes in about 45 % faster, long histories use less memory, and the app is about 15 % smaller.
+
 ## 2.0.1
 Kimbo: I fixed a few things!
 
