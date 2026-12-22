@@ -38,7 +38,7 @@ pub type ClaudeProbe = fn(u32, Option<&str>) -> Option<String>;
 
 /// The app's probe: `kimbo_claude::session`.
 pub fn probe_claude(pid: u32, cwd: Option<&str>) -> Option<String> {
-    kimbo_claude::session::probe_claude_session_for_pid(pid, cwd)
+    kimbo_claude::session::probe_claude_session_for_pid(pid, cwd).map(|id| id.to_string())
 }
 
 /// Captures a closing tab's panes (blocking; run it off the UI thread):

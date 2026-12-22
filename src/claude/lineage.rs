@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Global};
-use kimbo_claude::run_shell_with_deadline;
+use kimbo_claude::{run_shell_with_deadline, SessionId};
 use serde::Deserialize;
 
 use super::monitor::{ClaudeMonitor, MonitorEvent};
@@ -56,7 +56,7 @@ pub enum LineageEvent {
     None,
     /// The pane moved from `origin` onto its branch `new`.
     Branch {
-        origin: String,
+        origin: SessionId,
         new: String,
     },
     /// A background session `fork` appeared beside the pane's.
@@ -72,7 +72,7 @@ pub enum LineageEvent {
 pub fn classify_transition(
     prev: Option<&str>,
     current: &str,
-    forked_from: Option<&str>,
+    forked_from: Option<&SessionId>,
     new_background: &[String],
 ) -> LineageEvent {
     let Some(prev) = prev else {
@@ -81,13 +81,13 @@ pub fn classify_transition(
     if current != prev {
         // Only a session that descends from the one just running is a
         // branch; any other change is a restart or an unrelated resume.
-        if forked_from == Some(prev) {
-            return LineageEvent::Branch {
-                origin: prev.to_string(),
+        return match forked_from.filter(|from| from.as_str() == prev) {
+            Some(origin) => LineageEvent::Branch {
+                origin: origin.clone(),
                 new: current.to_string(),
-            };
-        }
-        return LineageEvent::None;
+            },
+            None => LineageEvent::None,
+        };
     }
     match new_background.last() {
         Some(fork) => LineageEvent::Fork { fork: fork.clone() },
@@ -285,7 +285,7 @@ pub fn agents_stamp(home: &ClaudeHome) -> AgentsStamp {
 /// without a shell or Claude's files. Both block.
 pub trait LineageDeps {
     /// `forkedFrom.sessionId` of `session`'s transcript.
-    fn session_origin(&self, session: &str) -> Option<String>;
+    fn session_origin(&self, session: &str) -> Option<SessionId>;
     /// The agents listing; `None` when it failed.
     fn list_agents(&self) -> Option<Vec<AgentInfo>>;
     /// A cheap stamp of what the listing is made from; `None`: unknown,
@@ -302,7 +302,7 @@ pub struct EnvDeps {
 }
 
 impl LineageDeps for EnvDeps {
-    fn session_origin(&self, session: &str) -> Option<String> {
+    fn session_origin(&self, session: &str) -> Option<SessionId> {
         session_origin(self.env.home.as_ref()?, session)
     }
 
@@ -370,7 +370,7 @@ impl LineageWatcher {
             // A branch needs no listing: the id change and the new
             // transcript's forkedFrom describe it.
             let forked_from = deps.session_origin(session);
-            let event = classify_transition(Some(prev), session, forked_from.as_deref(), &[]);
+            let event = classify_transition(Some(prev), session, forked_from.as_ref(), &[]);
             if event == LineageEvent::None && forked_from.is_none() {
                 let attempts = pending.map_or(0, |(_, n)| n) + 1;
                 if attempts <= ORIGIN_RETRIES {
@@ -468,7 +468,7 @@ pub fn lineage_command(event: &LineageEvent) -> Option<Vec<String>> {
     match event {
         LineageEvent::None => None,
         LineageEvent::Branch { origin, .. } => {
-            Some(vec!["claude".into(), "--resume".into(), origin.clone()])
+            Some(vec!["claude".into(), "--resume".into(), origin.to_string()])
         }
         LineageEvent::Fork { .. } => Some(vec!["claude".into(), "agents".into()]),
     }
@@ -630,6 +630,10 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
+    const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+    const Z: &str = "ffffffff-0000-4000-8000-000000000003";
+
     fn bg(id: &str, cwd: Option<&str>) -> AgentInfo {
         AgentInfo {
             session_id: id.into(),
@@ -642,7 +646,7 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
-        origins: RefCell<HashMap<String, String>>,
+        origins: RefCell<HashMap<String, SessionId>>,
         agents: RefCell<Option<Vec<AgentInfo>>>,
         list_calls: Cell<u32>,
         origin_calls: Cell<u32>,
@@ -658,7 +662,7 @@ mod tests {
         fn origin(&self, session: &str, from: &str) {
             self.origins
                 .borrow_mut()
-                .insert(session.into(), from.into());
+                .insert(session.into(), SessionId::parse(from).unwrap());
         }
         fn set_agents(&self, a: Option<Vec<AgentInfo>>) {
             *self.agents.borrow_mut() = a;
@@ -666,7 +670,7 @@ mod tests {
     }
 
     impl LineageDeps for Fake {
-        fn session_origin(&self, session: &str) -> Option<String> {
+        fn session_origin(&self, session: &str) -> Option<SessionId> {
             self.origin_calls.set(self.origin_calls.get() + 1);
             self.origins.borrow().get(session).cloned()
         }
@@ -710,7 +714,7 @@ mod tests {
 
     fn branch(origin: &str, new: &str) -> Option<LineageEvent> {
         Some(LineageEvent::Branch {
-            origin: origin.into(),
+            origin: SessionId::parse(origin).unwrap(),
             new: new.into(),
         })
     }
@@ -719,12 +723,9 @@ mod tests {
 
     #[test]
     fn classify_first_sighting_says_nothing() {
+        assert_eq!(classify_transition(None, A, None, &[]), LineageEvent::None);
         assert_eq!(
-            classify_transition(None, "aaaa", None, &[]),
-            LineageEvent::None
-        );
-        assert_eq!(
-            classify_transition(None, "aaaa", None, &["bg".into()]),
+            classify_transition(None, A, None, &["bg".into()]),
             LineageEvent::None
         );
     }
@@ -732,7 +733,7 @@ mod tests {
     #[test]
     fn classify_unchanged_and_nothing_new_says_nothing() {
         assert_eq!(
-            classify_transition(Some("aaaa"), "aaaa", None, &[]),
+            classify_transition(Some(A), A, None, &[]),
             LineageEvent::None
         );
     }
@@ -740,15 +741,15 @@ mod tests {
     #[test]
     fn classify_branch_needs_forked_from_the_old_session() {
         assert_eq!(
-            classify_transition(Some("aaaa"), "bbbb", Some("aaaa"), &[]),
-            branch("aaaa", "bbbb").unwrap()
+            classify_transition(Some(A), B, SessionId::parse(A).as_ref(), &[]),
+            branch(A, B).unwrap()
         );
         assert_eq!(
-            classify_transition(Some("aaaa"), "bbbb", None, &[]),
+            classify_transition(Some(A), B, None, &[]),
             LineageEvent::None
         );
         assert_eq!(
-            classify_transition(Some("aaaa"), "bbbb", Some("zzzz"), &[]),
+            classify_transition(Some(A), B, SessionId::parse(Z).as_ref(), &[]),
             LineageEvent::None
         );
     }
@@ -756,7 +757,7 @@ mod tests {
     #[test]
     fn classify_fork_picks_the_last_new_background_session() {
         assert_eq!(
-            classify_transition(Some("aaaa"), "aaaa", None, &["n1".into(), "n2".into()]),
+            classify_transition(Some(A), A, None, &["n1".into(), "n2".into()]),
             LineageEvent::Fork { fork: "n2".into() }
         );
     }
@@ -764,11 +765,11 @@ mod tests {
     #[test]
     fn classify_prefers_the_branch_and_never_self() {
         assert_eq!(
-            classify_transition(Some("aaaa"), "bbbb", Some("aaaa"), &["n1".into()]),
-            branch("aaaa", "bbbb").unwrap()
+            classify_transition(Some(A), B, SessionId::parse(A).as_ref(), &["n1".into()]),
+            branch(A, B).unwrap()
         );
         assert_eq!(
-            classify_transition(Some("aaaa"), "aaaa", Some("aaaa"), &[]),
+            classify_transition(Some(A), A, SessionId::parse(A).as_ref(), &[]),
             LineageEvent::None
         );
     }
@@ -778,75 +779,75 @@ mod tests {
     #[test]
     fn first_sighting_never_splits() {
         let mut h = H::new();
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
     }
 
     #[test]
     fn a_branch_is_acted_on_once() {
         let mut h = H::new();
-        h.see(1, "aaaa");
-        h.f.origin("bbbb", "aaaa");
-        assert_eq!(h.see(1, "bbbb"), branch("aaaa", "bbbb"));
+        h.see(1, A);
+        h.f.origin(B, A);
+        assert_eq!(h.see(1, B), branch(A, B));
         h.advance(Duration::from_secs(10));
-        assert_eq!(h.see(1, "bbbb"), None);
+        assert_eq!(h.see(1, B), None);
         h.advance(Duration::from_secs(10));
-        assert_eq!(h.see(1, "bbbb"), None);
+        assert_eq!(h.see(1, B), None);
     }
 
     #[test]
     fn background_sessions_at_launch_are_not_forks() {
         let mut h = H::new();
         h.f.set_agents(Some(vec![bg("old-1", Some("/w")), bg("old-2", Some("/w"))]));
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
     }
 
     #[test]
     fn a_new_background_session_is_a_fork_once() {
         let mut h = H::new();
         h.f.set_agents(Some(vec![bg("old-1", Some("/w"))]));
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.f.set_agents(Some(vec![bg("old-1", Some("/w")), bg("new-1", Some("/w"))]));
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
         assert_eq!(
-            h.see(1, "aaaa"),
+            h.see(1, A),
             Some(LineageEvent::Fork {
                 fork: "new-1".into()
             })
         );
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
     }
 
     #[test]
     fn background_sessions_in_another_folder_are_ignored() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.f.set_agents(Some(vec![bg("elsewhere", Some("/other"))]));
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
     }
 
     #[test]
     fn the_agents_listing_is_throttled() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         let after1 = h.f.list_calls.get();
-        h.see(2, "bbbb");
+        h.see(2, B);
         h.see(3, "cccc");
         assert_eq!(h.f.list_calls.get(), after1);
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
-        h.see(1, "aaaa");
+        h.see(1, A);
         assert_eq!(h.f.list_calls.get(), after1 + 1);
     }
 
     #[test]
     fn no_origin_lookup_while_the_id_stays() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.advance(Duration::from_secs(10));
-        h.see(1, "aaaa");
+        h.see(1, A);
         assert_eq!(h.f.origin_calls.get(), 0);
     }
 
@@ -854,53 +855,53 @@ mod tests {
     fn pref_off_records_and_never_splits() {
         let mut h = H::new();
         h.enabled = false;
-        h.see(1, "aaaa");
-        h.f.origin("bbbb", "aaaa");
-        assert_eq!(h.see(1, "bbbb"), None);
+        h.see(1, A);
+        h.f.origin(B, A);
+        assert_eq!(h.see(1, B), None);
         h.enabled = true;
         h.advance(Duration::from_secs(10));
-        assert_eq!(h.see(1, "bbbb"), None);
+        assert_eq!(h.see(1, B), None);
     }
 
     #[test]
     fn a_failed_listing_neither_splits_nor_seeds() {
         let mut h = H::new();
         h.f.set_agents(None);
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
         assert!(h.w.known_background.is_none());
         // The first listing that works seeds: a session already there is
         // not a fork.
         h.f.set_agents(Some(vec![bg("old", Some("/w"))]));
         h.advance(AGENTS_MIN_INTERVAL + Duration::from_millis(1));
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
     }
 
     #[test]
     fn a_branch_needs_no_listing() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         let baseline = h.f.list_calls.get();
-        h.f.origin("bbbb", "aaaa");
+        h.f.origin(B, A);
         h.advance(Duration::from_secs(60));
-        assert_eq!(h.see(1, "bbbb"), branch("aaaa", "bbbb"));
+        assert_eq!(h.see(1, B), branch(A, B));
         assert_eq!(h.f.list_calls.get(), baseline);
     }
 
     #[test]
     fn a_late_transcript_is_retried() {
         let mut h = H::new();
-        h.see(1, "aaaa");
-        assert_eq!(h.see(1, "bbbb"), None);
-        h.f.origin("bbbb", "aaaa");
-        assert_eq!(h.see(1, "bbbb"), branch("aaaa", "bbbb"));
+        h.see(1, A);
+        assert_eq!(h.see(1, B), None);
+        h.f.origin(B, A);
+        assert_eq!(h.see(1, B), branch(A, B));
     }
 
     #[test]
     fn retries_stop() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         for _ in 0..ORIGIN_RETRIES + 4 {
-            assert_eq!(h.see(1, "bbbb"), None);
+            assert_eq!(h.see(1, B), None);
         }
         assert!(h.f.origin_calls.get() <= ORIGIN_RETRIES + 1);
     }
@@ -908,27 +909,27 @@ mod tests {
     #[test]
     fn a_forgotten_pane_starts_over() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.w.forget(PaneId(1));
-        h.f.origin("bbbb", "aaaa");
-        assert_eq!(h.see(1, "bbbb"), None);
+        h.f.origin(B, A);
+        assert_eq!(h.see(1, B), None);
     }
 
     #[test]
     fn panes_are_kept_apart() {
         let mut h = H::new();
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.see(2, "cccc");
-        h.f.origin("bbbb", "aaaa");
-        assert_eq!(h.see(2, "bbbb"), None, "pane 2 never ran aaaa");
-        assert_eq!(h.see(1, "aaaa"), None, "pane 1 did not change");
+        h.f.origin(B, A);
+        assert_eq!(h.see(2, B), None, "pane 2 never ran aaaa");
+        assert_eq!(h.see(1, A), None, "pane 1 did not change");
     }
 
     #[test]
     fn commands_and_toasts_are_todays() {
-        let b = branch("aaaa", "bbbb").unwrap();
+        let b = branch(A, B).unwrap();
         let f = LineageEvent::Fork { fork: "n".into() };
-        assert_eq!(lineage_command(&b).unwrap(), ["claude", "--resume", "aaaa"]);
+        assert_eq!(lineage_command(&b).unwrap(), ["claude", "--resume", A]);
         assert_eq!(lineage_command(&f).unwrap(), ["claude", "agents"]);
         assert_eq!(lineage_command(&LineageEvent::None), None);
         assert_eq!(
@@ -964,11 +965,11 @@ mod tests {
         let tick = AGENTS_MIN_INTERVAL + Duration::from_millis(1);
         let mut h = H::new();
         *h.f.stamp.borrow_mut() = stamp(1);
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
         assert_eq!(h.f.list_calls.get(), 1);
         for _ in 0..5 {
             h.advance(tick);
-            assert_eq!(h.see(1, "aaaa"), None);
+            assert_eq!(h.see(1, A), None);
         }
         assert_eq!(h.f.list_calls.get(), 1, "listed with nothing changed");
         // A fork lands: its job file moves the stamp.
@@ -976,7 +977,7 @@ mod tests {
         *h.f.stamp.borrow_mut() = stamp(2);
         h.advance(tick);
         assert_eq!(
-            h.see(1, "aaaa"),
+            h.see(1, A),
             Some(LineageEvent::Fork {
                 fork: "fork1".into()
             })
@@ -986,25 +987,25 @@ mod tests {
         h.f.set_agents(None);
         *h.f.stamp.borrow_mut() = stamp(3);
         h.advance(tick);
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
         h.f.set_agents(Some(vec![bg("fork1", Some("/w")), bg("fork2", Some("/w"))]));
         h.advance(tick);
         assert_eq!(
-            h.see(1, "aaaa"),
+            h.see(1, A),
             Some(LineageEvent::Fork {
                 fork: "fork2".into()
             })
         );
         assert_eq!(h.f.list_calls.get(), 4);
         h.advance(tick);
-        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.see(1, A), None);
         assert_eq!(h.f.list_calls.get(), 4);
         // No stamp (unknown): listed every interval, as before.
         *h.f.stamp.borrow_mut() = None;
         h.advance(tick);
-        h.see(1, "aaaa");
+        h.see(1, A);
         h.advance(tick);
-        h.see(1, "aaaa");
+        h.see(1, A);
         assert_eq!(h.f.list_calls.get(), 6);
     }
 

@@ -4,6 +4,7 @@
 //! Pure: no gpui, no clock (`now_ms` is passed in), no I/O.
 
 pub use kimbo_claude::ClaudeStatus;
+use kimbo_claude::SessionId;
 use kimbo_claude_statusline::{LimitWindow, RateLimits};
 
 use super::account::AccountInfo;
@@ -121,10 +122,10 @@ pub fn hud_segments(
         status.session_id.chars().take(8).collect::<String>(),
         HudRole::Session,
     );
-    session.copy = Some(CopyTarget::Resume(format!(
-        "claude --resume {}",
-        status.session_id
-    )));
+    // The strip shows eight characters: an id that is more than a bare UUID
+    // could put a command on the clipboard that nobody saw.
+    session.copy = SessionId::parse(&status.session_id)
+        .map(|id| CopyTarget::Resume(format!("claude --resume {id}")));
     out.push(session);
 
     if let Some(model) = status.model.as_deref() {
@@ -550,5 +551,23 @@ mod tests {
         s.session_id = "ééééééééé".into();
         let segs = hud_segments(Some(&s), Some(&a), None, prefs(), NOW).unwrap();
         assert!(segs.iter().any(|x| x.text == "éééééééé"));
+    }
+
+    /// Anything but a bare UUID could carry a second command past the eight
+    /// characters the strip shows.
+    #[test]
+    fn a_session_id_that_is_no_uuid_offers_no_copy() {
+        for id in [
+            "6523937f; touch /tmp/x",
+            "6523937f-34ba-4eec-b5f8-615d4958802f\ntouch /tmp/x",
+            "-c",
+            "",
+        ] {
+            let mut s = status();
+            s.session_id = id.into();
+            let segs = hud_segments(Some(&s), None, None, prefs(), NOW).unwrap();
+            let session = segs.iter().find(|x| x.role == HudRole::Session).unwrap();
+            assert_eq!(session.copy, None, "{id:?}");
+        }
     }
 }

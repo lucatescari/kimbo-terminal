@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The matches and their count in Find stay current while a program keeps printing.
 - Find says "Invalid pattern" when a regular expression has a mistake. It used to say "No matches".
 - The name in the title bar is no longer cut off when there is room for it.
+### Fixed
+
+- Clicking the session in the Claude strip copies the resume command only when the session has a valid id.
 
 ## 2.1.1 - 2026-12-22
 

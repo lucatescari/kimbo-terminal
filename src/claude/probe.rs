@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kimbo_claude::session::BackgroundJobState;
-use kimbo_claude::{run_shell_with_deadline, ClaudeStatus};
+use kimbo_claude::{run_shell_with_deadline, ClaudeStatus, SessionId};
 use serde::Deserialize;
 
 use super::transcript::Transcripts;
@@ -274,20 +274,6 @@ pub(super) fn for_each_line(
     }
 }
 
-/// A session id that may become a file name: a bare UUID (8-4-4-4-12 hex).
-fn is_uuid(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
-}
-
-/// 1 to 64 chars of hex and `-`.
-fn is_session_token(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-}
-
 /// Claude's project folder name for `cwd`: every `/` becomes `-`. `None`
 /// when the result could leave the projects folder (`.`, `..`, empty).
 fn encode_cwd(cwd: &str) -> Option<String> {
@@ -346,15 +332,10 @@ pub fn status_with_cwd(
     let stats = session
         .cwd
         .as_deref()
-        .filter(|_| is_uuid(&session.session_id))
         .and_then(encode_cwd)
-        .map(|dir| {
-            transcripts.read(
-                &home
-                    .projects_dir()
-                    .join(dir)
-                    .join(format!("{}.jsonl", session.session_id)),
-            )
+        .zip(SessionId::parse(&session.session_id))
+        .map(|(dir, id)| {
+            transcripts.read(&home.projects_dir().join(dir).join(format!("{id}.jsonl")))
         })
         .unwrap_or_default();
     let cwd = session.cwd.map(PathBuf::from);
@@ -502,14 +483,10 @@ struct ForkedFrom {
 
 /// The session `session_id` was branched from: `forkedFrom.sessionId` on
 /// the first line of `projects/*/<id>.jsonl`, reading at most 256 KiB.
-/// `None` for an id that is not 1 to 64 chars of hex and `-`, a session
-/// that is no branch, a first line longer than the cap, or a parent id of
-/// another shape.
-pub fn session_origin(home: &ClaudeHome, session_id: &str) -> Option<String> {
-    if !is_session_token(session_id) {
-        return None;
-    }
-    let name = format!("{session_id}.jsonl");
+/// `None` for a session that is no branch, a first line longer than the
+/// cap, or when either id is no [`SessionId`].
+pub fn session_origin(home: &ClaudeHome, session_id: &str) -> Option<SessionId> {
+    let name = format!("{}.jsonl", SessionId::parse(session_id)?);
     let entries = std::fs::read_dir(home.projects_dir()).ok()?;
     for entry in entries.flatten().take(MAX_PROJECTS) {
         let path = entry.path().join(&name);
@@ -521,10 +498,7 @@ pub fn session_origin(home: &ClaudeHome, session_id: &str) -> Option<String> {
             .read_until(b'\n', &mut first)
             .ok()?;
         let line: FirstLine = serde_json::from_slice(&first).ok()?;
-        return line
-            .forked_from?
-            .session_id
-            .filter(|parent| is_session_token(parent));
+        return SessionId::parse(&line.forked_from?.session_id?);
     }
     None
 }
@@ -790,12 +764,19 @@ mod tests {
     fn origin_reads_forked_from() {
         let home = Home::new();
         assert_eq!(
-            session_origin(&home.claude(), SESSION).as_deref(),
-            Some(PARENT)
+            session_origin(&home.claude(), SESSION),
+            SessionId::parse(PARENT)
         );
         assert_eq!(session_origin(&home.claude(), "../x"), None);
         assert_eq!(session_origin(&home.claude(), ""), None);
         assert_eq!(session_origin(&home.claude(), &"a".repeat(65)), None);
+        // A parent that is an option, not a session.
+        let odd = "44444444-0000-4000-8000-000000000004";
+        home.put(
+            &format!("projects/-work-proj/{odd}.jsonl"),
+            br#"{"forkedFrom":{"sessionId":"-c"}}"#,
+        );
+        assert_eq!(session_origin(&home.claude(), odd), None);
         // An ordinary session: no forkedFrom.
         let plain = "22222222-0000-4000-8000-000000000002";
         home.put(
