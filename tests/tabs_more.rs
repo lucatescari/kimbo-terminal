@@ -1573,9 +1573,17 @@ async fn rename_keys_never_reach_the_terminal(cx: &mut TestAppContext) {
 /// Every line the program reads is printed with printf, so `\\007` rings.
 const READ_LOOP: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; done";
 
+/// [`READ_LOOP`] that says when it reads: a line written before the echo is
+/// off shows as text, bell and all.
+const READY_LOOP: &str = "stty -echo; printf ready; while IFS= read -r l; do printf \"$l\"; done";
+
 /// Panes run [`READ_LOOP`]; the settings store sits on the temp `HOME`.
 fn bell_app(cx: &mut TestAppContext) {
-    let home = install(cx, Some(READ_LOOP));
+    bell_app_running(cx, READ_LOOP);
+}
+
+fn bell_app_running(cx: &mut TestAppContext, script: &'static str) {
+    let home = install(cx, Some(script));
     cx.update(|cx| {
         kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
     });
@@ -1810,10 +1818,16 @@ async fn front_tab_bell_badge_clears_when_its_pane_is_watched(cx: &mut TestAppCo
 /// moves it.
 #[gpui::test]
 async fn bell_flash_rearms_at_most_once_a_frame(cx: &mut TestAppContext) {
-    bell_app(cx);
+    bell_app_running(cx, READY_LOOP);
     let (handle, mut vcx) = open(cx).await;
     let pane = active_pane(&mut vcx, handle);
     let view = view(&mut vcx, handle, 0, pane);
+    wait_until(&mut vcx, "the loop reads", |vcx| {
+        vcx.update(|_, cx| {
+            let rows = view.read(cx).visible_text();
+            rows.iter().any(|l| l.contains("ready"))
+        })
+    });
     // Rings, then prints `mark`: once `mark` shows, the bell before it
     // was handled.
     let ring_then = |vcx: &mut VisualTestContext, mark: &str| {

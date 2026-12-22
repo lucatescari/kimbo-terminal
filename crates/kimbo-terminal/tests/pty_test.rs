@@ -953,3 +953,22 @@ fn try_write_reports_would_block_when_the_input_queue_is_full() {
     );
     assert_eq!(session.try_write(b"").unwrap(), 0);
 }
+
+/// A shell that is still starting runs nothing: right after the spawn the
+/// terminal may have no foreground group yet, which is not a program.
+#[test]
+#[serial(pty)]
+fn a_starting_shell_is_not_busy() {
+    let mut busy = Vec::new();
+    for round in 0..60 {
+        let session =
+            PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
+        for ask in 0..200 {
+            if session.is_busy() {
+                busy.push((round, ask, fg_pgid(session.master_raw_fd()), session.pid()));
+                break;
+            }
+        }
+    }
+    assert!(busy.is_empty(), "busy while starting: {busy:?}");
+}
