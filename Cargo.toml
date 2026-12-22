@@ -339,6 +339,13 @@ name = "os_appkit"
 path = "tests/os_appkit.rs"
 harness = false
 
+# A smaller app at the same speed: 31 MB instead of 36 MB. Panics still
+# unwind, because a failed theme download is caught as one, and the symbols
+# stay, because crash reports are read with them.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # The engines run optimized in debug and test builds. The pane tests time
 # how long the UI waits for the engine during a flood; an unoptimized
 # engine is about ten times slower and makes those bounds measure the build
