@@ -3160,6 +3160,10 @@ fn claude_rows() -> Vec<(String, String)> {
             "A split beside the current pane, or a tab of its own.",
         ),
         (
+            "Resume Claude sessions after a restart",
+            "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.",
+        ),
+        (
             "Notify on turn finished",
             "macOS notification when Claude finishes a turn.",
         ),
@@ -3193,7 +3197,13 @@ async fn claude_page_has_todays_rows(cx: &mut TestAppContext) {
     );
     assert_eq!(
         vcx.update(|_, cx| view.read(cx).sections_shown().to_vec()),
-        ["HUD", "Branches & forks", "Notifications", "Account"]
+        [
+            "HUD",
+            "Branches & forks",
+            "Restart",
+            "Notifications",
+            "Account"
+        ]
     );
     assert_eq!(rows_shown(&mut vcx, &view), claude_rows());
     assert!(
@@ -3234,6 +3244,19 @@ async fn claude_page_has_todays_rows(cx: &mut TestAppContext) {
         value_shown(&mut vcx, &view, "Open it in").as_deref(),
         Some("tab")
     );
+}
+
+#[gpui::test]
+async fn the_resume_choice_saves(cx: &mut TestAppContext) {
+    const RESUME: &str = "Resume Claude sessions after a restart";
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, handle, SettingsPage::ClaudeCode);
+    assert_eq!(value_shown(&mut vcx, &view, RESUME).as_deref(), Some("ask"));
+    click_on(&mut vcx, &format!("select:{RESUME}"));
+    vcx.simulate_keystrokes("down enter");
+    wait_saved(&mut vcx);
+    assert_eq!(own_prefs(&home)["claudeResume"], "automatic");
 }
 
 /// A Claude session in window B's pane, fixture transcript (3 messages,
@@ -4149,7 +4172,13 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             ],
         ),
         SettingsPage::ClaudeCode => (
-            &["HUD", "Branches & forks", "Notifications", "Account"],
+            &[
+                "HUD",
+                "Branches & forks",
+                "Restart",
+                "Notifications",
+                "Account",
+            ],
             &[
                 "Show Claude HUD when claude is running",
                 "Show extended fields",
@@ -4157,6 +4186,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Show Claude rate limits",
                 "Open branches and forks automatically",
                 "Open it in",
+                "Resume Claude sessions after a restart",
                 "Notify on turn finished",
                 "Notify on permission needed",
                 "Play sound on macOS notification",

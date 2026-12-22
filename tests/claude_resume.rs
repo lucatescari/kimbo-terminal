@@ -10,7 +10,7 @@ use kimbo::claude::monitor::ClaudeMonitor;
 use kimbo::data::DataPaths;
 use kimbo::engine::conformance::row_text;
 use kimbo::panes::PaneId;
-use kimbo::settings::model::Settings;
+use kimbo::settings::model::{ClaudeResume, Settings};
 use kimbo::startup::Startup;
 use kimbo::{
     KimboWindow, Quit, QuitRequests, ResumeAllClaude, ResumeClaude, TerminalView, WindowControls,
@@ -88,6 +88,14 @@ async fn launch(
     cx: &mut TestAppContext,
     root: &Path,
 ) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    launch_with(cx, root, ClaudeResume::Ask).await
+}
+
+async fn launch_with(
+    cx: &mut TestAppContext,
+    root: &Path,
+    resume: ClaudeResume,
+) -> (WindowHandle<KimboWindow>, VisualTestContext) {
     // The panes' reader threads wake the views from outside the test
     // scheduler.
     cx.executor().allow_parking();
@@ -95,6 +103,9 @@ async fn launch(
         cx.set_global(WindowControls::recording());
         cx.set_global(QuitRequests::default());
         kimbo::init(cx);
+        // First: it sets the shell of the settings.
+        kimbo::settings_apply::install(cx, Some(DataPaths::new(root.join("own"))));
+        kimbo::settings::update(cx, |s| s.prefs.claude_resume = resume);
         cx.set_global(kimbo::TerminalLaunch::isolated_sh(root.join("home")));
         let data = DataPaths::new(root.join("own"));
         cx.set_global(Startup::load(data, &Settings::defaults()));
@@ -427,4 +438,77 @@ async fn an_open_find_bar_searches_the_resumed_pane(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert!(target == Some(new));
+}
+
+/// Each session starts in its pane and folder without a click; a pane
+/// without one gets a plain shell. No message, nothing is started twice.
+#[gpui::test]
+async fn automatic_starts_the_sessions_at_launch(cx: &mut TestAppContext) {
+    let root = root("auto");
+    let work = root.join("work");
+    save(&root, split(leaf(&work, Some(ONE)), leaf(&work, None)));
+    let (handle, mut vcx) = launch_with(cx, &root, ClaudeResume::Automatic).await;
+    assert!(toasts(&mut vcx, handle).is_empty());
+    let shown = panes(&mut vcx, handle);
+    let first = shown[0].1.clone();
+    wait(&mut vcx, "Claude runs", |vcx| {
+        text(vcx, &first).contains("in work")
+    });
+    let squeezed: String = text(&mut vcx, &first).split_whitespace().collect();
+    assert!(squeezed.contains(&format!("claudegot2arguments:--resume{ONE}")));
+    assert_eq!(squeezed.matches("claudegot").count(), 1);
+    assert!(!text(&mut vcx, &shown[1].1).contains("claude got"));
+
+    // Kimbo has not seen it run yet: it is kept for the next launch.
+    vcx.dispatch_action(Quit);
+    vcx.run_until_parked();
+    assert_eq!(saved_sessions(&root), [Some(ONE.to_string()), None]);
+}
+
+/// A session that is gone, and the user went on: not tried at every launch.
+#[gpui::test]
+async fn a_failed_automatic_start_is_over_once_the_pane_is_used(cx: &mut TestAppContext) {
+    let root = root("failed");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch_with(cx, &root, ClaudeResume::Automatic).await;
+    wait_idle(&mut vcx, handle, 1);
+    let view = panes(&mut vcx, handle)[0].1.clone();
+    type_here(&mut vcx, &view, "true");
+    vcx.dispatch_action(Quit);
+    vcx.run_until_parked();
+    assert_eq!(saved_sessions(&root), [None]);
+}
+
+/// Past the limit the sessions wait for a click, in all windows together.
+#[gpui::test]
+async fn automatic_starts_a_limited_number(cx: &mut TestAppContext) {
+    let root = root("limit");
+    let work = root.join("work");
+    let mut tree = leaf(&work, Some(ONE));
+    for _ in 0..9 {
+        tree = split(leaf(&work, Some(TWO)), tree);
+    }
+    save(&root, tree);
+    let (handle, mut vcx) = launch_with(cx, &root, ClaudeResume::Automatic).await;
+    assert_eq!(
+        toasts(&mut vcx, handle),
+        ["2 Claude sessions were running here"]
+    );
+}
+
+/// No message; the palette's command still works.
+#[gpui::test]
+async fn never_says_nothing_and_leaves_the_command(cx: &mut TestAppContext) {
+    let root = root("never");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch_with(cx, &root, ClaudeResume::Never).await;
+    assert!(toasts(&mut vcx, handle).is_empty());
+    wait_idle(&mut vcx, handle, 1);
+    let view = panes(&mut vcx, handle)[0].1.clone();
+    assert!(!text(&mut vcx, &view).contains("claude got"));
+    vcx.dispatch_action(ResumeClaude);
+    wait(&mut vcx, "the pane runs Claude", |vcx| {
+        let view = panes(vcx, handle)[0].1.clone();
+        text(vcx, &view).contains("in work")
+    });
 }

@@ -1,6 +1,9 @@
 //! A session that ran in a pane before a restart, from the offer to
 //! continue it until it runs again or something else took its place.
 
+/// Most sessions that start together, at launch or by one click.
+pub const MAX_AT_ONCE: usize = 8;
+
 /// Session `S` of one pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedRun<S> {
@@ -40,9 +43,10 @@ impl<S> SavedRun<S> {
         !matches!(self.stage, Stage::Used(_))
     }
 
-    /// The user typed in the pane at `now` (Unix seconds).
+    /// The user typed in the pane at `now` (Unix seconds). Also after a
+    /// start that failed: they went on, so it is not tried at every launch.
     pub fn typed(&mut self, now: u64) {
-        if self.stage == Stage::Offered {
+        if !matches!(self.stage, Stage::Used(_)) {
             self.stage = Stage::Used(now);
         }
     }
@@ -84,8 +88,9 @@ mod tests {
     #[test]
     fn a_started_session_is_kept_and_not_offered() {
         let mut run = SavedRun::offered("a").started();
-        run.typed(70);
         assert!(!run.is_offered() && run.is_kept());
         assert_eq!(run.used_since(), None);
+        run.typed(70);
+        assert!(!run.is_kept(), "it failed to start and the user went on");
     }
 }

@@ -1,16 +1,15 @@
-//! Offering to continue the Claude sessions that ran before a restart. None
-//! starts by itself.
+//! Offering to continue the Claude sessions that ran before a restart.
 
 use std::time::Duration;
 
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 
+use kimbo_core::saved_run::MAX_AT_ONCE;
+
 use crate::notice::Toast;
 use crate::panes::PaneId;
 use crate::KimboWindow;
 
-/// Most sessions one click starts; the rest are offered again.
-const MAX_AT_ONCE: usize = 8;
 const OFFER_FOR: Duration = Duration::from_secs(20);
 
 impl KimboWindow {
@@ -48,7 +47,8 @@ impl KimboWindow {
         }
     }
 
-    /// Continues the window's Claude sessions, [`MAX_AT_ONCE`] at a time.
+    /// Continues the window's Claude sessions, [`MAX_AT_ONCE`] at a time; the
+    /// rest are offered again.
     pub(crate) fn resume_all_claude(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut panes = self.tabs.resumable_together(cx);
         if panes.is_empty() {

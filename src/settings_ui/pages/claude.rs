@@ -21,7 +21,7 @@ use gpui::{
 use super::{PageBody, Row, Section};
 use crate::claude::monitor::ClaudeMonitor;
 use crate::look::{self, text, TokenKey};
-use crate::settings::model::{Settings, SplitTarget, Tri};
+use crate::settings::model::{ClaudeResume, Settings, SplitTarget, Tri};
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, switch, ButtonKind, Probe, Select, SelectEvent};
@@ -34,6 +34,7 @@ pub(crate) const HUD_PLAN: &str = "Show subscription plan";
 pub(crate) const RATE_LIMITS: &str = "Show Claude rate limits";
 pub(crate) const AUTO_SPLIT: &str = "Open branches and forks automatically";
 pub(crate) const SPLIT_TARGET: &str = "Open it in";
+pub(crate) const RESUME: &str = "Resume Claude sessions after a restart";
 pub(crate) const NOTIFY_STOP: &str = "Notify on turn finished";
 pub(crate) const NOTIFY_PERMISSION: &str = "Notify on permission needed";
 pub(crate) const NOTIFY_SOUND: &str = "Play sound on macOS notification";
@@ -120,6 +121,7 @@ type Shared = Rc<RefCell<State>>;
 
 pub(super) struct Claude {
     target: Entity<Select>,
+    resume: Entity<Select>,
     focus: Vec<(&'static str, FocusHandle)>,
     state: Shared,
     _subscriptions: Vec<Subscription>,
@@ -130,6 +132,17 @@ fn target_options() -> Vec<(SharedString, SharedString)> {
         ("vertical", "Split side by side"),
         ("horizontal", "Split above and below"),
         ("tab", "A new tab"),
+    ]
+    .iter()
+    .map(|(v, l)| (SharedString::from(*v), SharedString::from(*l)))
+    .collect()
+}
+
+fn resume_options() -> Vec<(SharedString, SharedString)> {
+    [
+        ("ask", "Ask"),
+        ("automatic", "Automatically"),
+        ("never", "Never"),
     ]
     .iter()
     .map(|(v, l)| (SharedString::from(*v), SharedString::from(*l)))
@@ -166,12 +179,27 @@ impl Claude {
                 cx,
             )
         });
-        let subscriptions = vec![cx.subscribe(&target, |_, _, event: &SelectEvent, cx| {
+        let resume = cx.new(|cx| {
+            Select::new(
+                RESUME,
+                resume_options(),
+                current.prefs.claude_resume.as_str().into(),
+                cx,
+            )
+        });
+        let resume_changed = cx.subscribe(&resume, |_, _, event: &SelectEvent, cx| {
+            let SelectEvent::Changed(value) = event;
+            if let Some(r) = ClaudeResume::parse(value) {
+                settings::update(cx, |s| s.prefs.claude_resume = r);
+            }
+        });
+        let target_changed = cx.subscribe(&target, |_, _, event: &SelectEvent, cx| {
             let SelectEvent::Changed(value) = event;
             if let Some(t) = SplitTarget::parse(value) {
                 settings::update(cx, |s| s.prefs.claude_split_target = t);
             }
-        })];
+        });
+        let subscriptions = vec![target_changed, resume_changed];
         let focus = [
             HUD_ENABLED,
             HUD_EXTENDED,
@@ -189,6 +217,7 @@ impl Claude {
         .collect();
         let page = Claude {
             target,
+            resume,
             focus,
             state: Rc::default(),
             _subscriptions: subscriptions,
@@ -535,53 +564,60 @@ fn run_hooks(
     .detach();
 }
 
+impl Claude {
+    fn hud_section(&self, current: &Settings, cx: &mut Context<SettingsView>) -> Section {
+        let p = &current.prefs;
+        Section {
+            label: Some("HUD".into()),
+            body: None,
+            footer: None,
+            rows: vec![
+                row(
+                    HUD_ENABLED,
+                    "Per-pane status strip below the pane head.",
+                    self.pref_switch(
+                        "claude-hud",
+                        HUD_ENABLED,
+                        p.claude_hud_enabled,
+                        false,
+                        |s, on| s.prefs.claude_hud_enabled = on,
+                    ),
+                ),
+                row(
+                    HUD_EXTENDED,
+                    "Append permission mode and message / tool counts.",
+                    self.pref_switch(
+                        "claude-hud-extended",
+                        HUD_EXTENDED,
+                        p.claude_hud_extended,
+                        false,
+                        |s, on| s.prefs.claude_hud_extended = on,
+                    ),
+                ),
+                row(
+                    HUD_PLAN,
+                    "Append the plan tier (e.g. \"max\") after the email.",
+                    self.pref_switch(
+                        "claude-hud-plan",
+                        HUD_PLAN,
+                        p.claude_hud_show_plan,
+                        false,
+                        |s, on| s.prefs.claude_hud_show_plan = on,
+                    ),
+                ),
+                row(RATE_LIMITS, RATE_LIMITS_DESC, self.rate_switch(current, cx)),
+            ],
+        }
+    }
+}
+
 impl PageBody for Claude {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
         let p = &current.prefs;
         let both_off = p.notify_on_stop != Tri::On && p.notify_on_permission != Tri::On;
         vec![
-            Section {
-                label: Some("HUD".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        HUD_ENABLED,
-                        "Per-pane status strip below the pane head.",
-                        self.pref_switch(
-                            "claude-hud",
-                            HUD_ENABLED,
-                            p.claude_hud_enabled,
-                            false,
-                            |s, on| s.prefs.claude_hud_enabled = on,
-                        ),
-                    ),
-                    row(
-                        HUD_EXTENDED,
-                        "Append permission mode and message / tool counts.",
-                        self.pref_switch(
-                            "claude-hud-extended",
-                            HUD_EXTENDED,
-                            p.claude_hud_extended,
-                            false,
-                            |s, on| s.prefs.claude_hud_extended = on,
-                        ),
-                    ),
-                    row(
-                        HUD_PLAN,
-                        "Append the plan tier (e.g. \"max\") after the email.",
-                        self.pref_switch(
-                            "claude-hud-plan",
-                            HUD_PLAN,
-                            p.claude_hud_show_plan,
-                            false,
-                            |s, on| s.prefs.claude_hud_show_plan = on,
-                        ),
-                    ),
-                    row(RATE_LIMITS, RATE_LIMITS_DESC, self.rate_switch(&current, cx)),
-                ],
-            },
+            self.hud_section(&current, cx),
             Section {
                 label: Some("Branches & forks".into()),
                 body: None,
@@ -604,6 +640,16 @@ impl PageBody for Claude {
                         self.target.clone().into_any_element(),
                     ),
                 ],
+            },
+            Section {
+                label: Some("Restart".into()),
+                body: None,
+                footer: None,
+                rows: vec![row(
+                    RESUME,
+                    "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.",
+                    self.resume.clone().into_any_element(),
+                )],
             },
             Section {
                 label: Some("Notifications".into()),
@@ -666,6 +712,9 @@ impl PageBody for Claude {
             .as_str()
             .into();
         self.target.update(cx, |s, cx| s.set_value(target, cx));
+        let resume = settings::current(cx).prefs.claude_resume.as_str();
+        self.resume
+            .update(cx, |s, cx| s.set_value(resume.into(), cx));
     }
 
     /// Every control's focus handle (a disabled one is never focused: it
@@ -681,14 +730,16 @@ impl PageBody for Claude {
             .position(|(l, _)| l.as_ref() == AUTO_SPLIT)
             .map_or(out.len(), |i| i + 1);
         out.insert(at, (SPLIT_TARGET.into(), self.target.focus_handle(cx)));
+        out.insert(at + 1, (RESUME.into(), self.resume.focus_handle(cx)));
         out
     }
 
-    /// `Open it in`: the select's value; `Account info`: the Refresh
+    /// The selects: their value; `Account info`: the Refresh
     /// button's text; `Hooks install state`: the status and the button.
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
             SPLIT_TARGET => Some(self.target.read(cx).value().to_string()),
+            RESUME => Some(self.resume.read(cx).value().to_string()),
             ACCOUNT => Some(self.refresh_label().to_string()),
             HOOKS => {
                 let s = self.state.borrow();

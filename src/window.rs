@@ -59,6 +59,7 @@ use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{Toast, ToastId, ToastQueue, ToastState};
 use crate::whats_new::notes::Entry;
 use crate::whats_new::view::ImageLoader;
+use kimbo_core::settings::ClaudeResume;
 use kimbo_core::workspace::Workspace;
 
 /// Title the window reports to the OS before its first frame, and with no
@@ -317,7 +318,9 @@ impl KimboWindow {
         for toast in settings::store::take_launch_toasts(cx) {
             this.show_toast(toast, cx);
         }
-        this.offer_claude_sessions(cx);
+        if settings::current(cx).prefs.claude_resume != ClaudeResume::Never {
+            this.offer_claude_sessions(cx);
+        }
         this.start_autosave(adopted, cx);
         this
     }
