@@ -722,6 +722,51 @@ async fn dont_ask_again_turns_the_pref_off(cx: &mut TestAppContext) {
     assert!(gone_within(pid, Duration::from_secs(2)));
 }
 
+/// Two commands pasted into macOS' old bash, which knows no bracketed
+/// paste, ask first. `Don't ask again` ticked and confirmed: they run, the
+/// own ui-prefs.json says `"confirmPaste": false`, and the other window
+/// pastes without asking.
+#[gpui::test]
+async fn paste_question_can_be_turned_off(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    let runs = |cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>| {
+        let view = front_view(cx, handle);
+        let deadline = Instant::now() + WAIT;
+        loop {
+            cx.run_until_parked();
+            let rows = screen(cx, &view);
+            let has = |want: &str| rows.iter().any(|r| r.trim_end() == want);
+            if has("first") && has("second") {
+                return;
+            }
+            assert!(Instant::now() < deadline, "did not run: {rows:#?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let text = "echo fir''st\necho sec''ond\n";
+    cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into())));
+    keys(cx, b, "cmd-v");
+    let (title, body) = dialog_copy(cx, b).expect("asked");
+    assert_eq!(title, "Paste 2 lines?");
+    assert!(body.ends_with("It starts with: echo fir''st"), "{body}");
+    assert!(!dialog_up(cx, a), "the other window asks");
+    keys(cx, b, "shift-tab space tab tab enter");
+    assert!(!dialog_up(cx, b));
+    runs(cx, b);
+    cx.update(|cx| kimbo::settings::store::flush_blocking(cx));
+    let prefs: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join("Library/Application Support/kimbo/ui-prefs.json"))
+            .expect("ui-prefs.json"),
+    )
+    .expect("parses");
+    assert_eq!(prefs["prefs"]["confirmPaste"], serde_json::json!(false));
+
+    activate(cx, a);
+    keys(cx, a, "cmd-v");
+    assert!(!dialog_up(cx, a), "asked after Don't ask again");
+    runs(cx, a);
+}
+
 /// With the pref off nothing asks: a busy ⌘W closes, Quit quits.
 #[gpui::test]
 async fn pref_off_never_asks(cx: &mut TestAppContext) {

@@ -461,15 +461,37 @@ async fn cmd_v_pastes_bracketed(cx: &mut TestAppContext) {
 }
 
 /// Without bracketed paste a newline is sent as Enter (CR), and CRLF as
-/// one Enter.
+/// one Enter, once the user said yes. Until then, and after a no, the
+/// program gets nothing. The other window keeps its keys.
 #[gpui::test]
-async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
+async fn cmd_v_asks_before_lines_the_program_would_run(cx: &mut TestAppContext) {
     install(cx, &hex_script(""));
-    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let (other, mut vcx_other, view_other) = open_hex(cx).await;
+    let (handle, mut vcx, view) = open_hex(cx).await;
+    let asks = |handle: WindowHandle<KimboWindow>, vcx: &mut VisualTestContext| {
+        draw(vcx);
+        handle
+            .update(vcx, |root, _, _| root.confirm().is_some())
+            .unwrap()
+    };
     vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb\r\nc".into())));
+
     vcx.simulate_keystrokes("cmd-v");
-    expect_received(&mut vcx, &view, b"a\rb\rc");
-    expect_nothing_more(&mut vcx, &view, b"a\rb\rc");
+    assert!(asks(handle, &mut vcx));
+    assert!(!asks(other, &mut vcx_other));
+    // Enter presses Cancel, and the terminal has the keys again.
+    vcx.simulate_keystrokes("enter");
+    assert!(!asks(handle, &mut vcx));
+    vcx.simulate_keystrokes("x");
+    expect_received(&mut vcx, &view, b"x");
+
+    vcx.simulate_keystrokes("cmd-v");
+    assert!(asks(handle, &mut vcx));
+    vcx.simulate_keystrokes("tab enter");
+    assert!(!asks(handle, &mut vcx));
+    expect_received(&mut vcx, &view, b"xa\rb\rc");
+    expect_nothing_more(&mut vcx, &view, b"xa\rb\rc");
+    expect_received(&mut vcx_other, &view_other, b"");
 }
 
 /// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): Kimbo
@@ -655,6 +677,9 @@ async fn paste_into_a_slow_reader(cx: &mut TestAppContext, lines: usize) {
     let len = text.len();
     vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
     vcx.simulate_keystrokes("cmd-v");
+    // Yes to the question: this program takes each line break as Return.
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("tab enter");
     vcx.simulate_keystrokes("ctrl-d");
     let rows = wait_shown(&mut vcx, &view, "wc's count", PASTE_WAIT, |rows| {
         rows.iter().skip(1).any(|r| !r.is_empty())

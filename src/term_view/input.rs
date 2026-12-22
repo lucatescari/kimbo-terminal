@@ -295,11 +295,18 @@ impl TerminalView {
     }
 
     /// Pastes the clipboard (⌘V, Edit > Paste): the text
-    /// [`clipboard_paste_text`] reads from it. A refused paste plays the
-    /// system bell (the pane also logs it once).
+    /// [`clipboard_paste_text`] reads from it. Text that would press
+    /// Return in the program is not sent but raised as
+    /// [`TerminalEvent::PasteQuestion`](super::TerminalEvent::PasteQuestion),
+    /// unless the setting is off. A refused paste plays the system bell
+    /// (the pane also logs it once).
     pub(crate) fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.paste_dispatches += 1;
         let text = clipboard_paste_text(cx.read_from_clipboard().as_ref());
+        if self.options.confirm_paste && self.pane.engine().paste_presses_return(&text) {
+            cx.emit(super::TerminalEvent::PasteQuestion(text));
+            return;
+        }
         if !self.paste(&text, cx) {
             window.play_system_bell();
         }

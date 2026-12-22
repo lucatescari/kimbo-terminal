@@ -54,6 +54,7 @@ impl Tabs {
             TerminalEvent::FindUpdated
             | TerminalEvent::PromptJumpUnavailable
             | TerminalEvent::ContextMenu(_)
+            | TerminalEvent::PasteQuestion(_)
             | TerminalEvent::Typed => {}
         }
     }

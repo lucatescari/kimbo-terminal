@@ -450,7 +450,7 @@ impl KimboWindow {
     }
 
     /// [`Self::ask`], `answer` getting the whole decision.
-    fn ask_with(
+    pub(super) fn ask_with(
         &mut self,
         spec: ConfirmSpec,
         answer: impl FnOnce(ConfirmEvent, &mut Self, &mut Window, &mut Context<Self>) + 'static,
