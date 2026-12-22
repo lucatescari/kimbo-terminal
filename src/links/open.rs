@@ -1,14 +1,15 @@
 //! Opening a link the user ⌘-clicked: URLs through the scheme gate (every
 //! `file:` URL is refused: an OSC 8 label hides its
 //! target, so it could launch an app or script behind innocent text), paths
-//! resolved again off the UI thread and only within the opener scope.
+//! resolved again off the UI thread and only within the opener scope. A
+//! file that would run when opened is shown in Finder instead.
 //! Link text never reaches a shell: gpui hands it to the system opener.
 
 use std::path::PathBuf;
 
 use gpui::{App, AsyncApp, Global};
 
-use super::resolve::{may_open, resolve_in};
+use super::resolve::{is_program, may_open, resolve_in};
 use super::scheme::{is_allowed_uri, trimmable};
 
 /// The home directory path resolution and the opener scope use. `run`
@@ -43,6 +44,8 @@ pub enum LinkAction {
     OpenedUrl(String),
     OpenedPath(PathBuf),
     Revealed(PathBuf),
+    /// A program: shown in Finder, not run.
+    ShownInstead(PathBuf),
     Refused(String),
 }
 
@@ -57,7 +60,11 @@ pub fn last_link_action(cx: &App) -> Option<LinkAction> {
         .and_then(|last| last.0.clone())
 }
 
-fn record(action: LinkAction, cx: &mut App) {
+/// Told what became of a click, once that is known.
+pub type OnDone = Box<dyn FnOnce(&LinkAction, &mut App)>;
+
+fn record(action: LinkAction, done: OnDone, cx: &mut App) {
+    done(&action, cx);
     match &action {
         LinkAction::Refused(why) => log::warn!("link refused: {why}"),
         other => log::info!("link: {other:?}"),
@@ -68,8 +75,9 @@ fn record(action: LinkAction, cx: &mut App) {
 /// Opens `target`. A URL must pass the scheme gate. A path is resolved
 /// again on the background executor (it may have gone since the hover),
 /// must lie within the opener scope, and is then revealed in Finder when
-/// `reveal`, else opened in its default app.
-pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
+/// `reveal` or when it is a program, else opened in its default app.
+/// `done` hears the outcome.
+pub fn activate(target: LinkTarget, reveal: bool, done: OnDone, cx: &mut App) {
     match target {
         LinkTarget::Url(url) => {
             let trimmed = url.trim_matches(trimmable);
@@ -77,15 +85,20 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
                 .get(..5)
                 .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
             {
-                return record(LinkAction::Refused(format!("file URL refused: {url}")), cx);
+                return record(
+                    LinkAction::Refused(format!("file URL refused: {url}")),
+                    done,
+                    cx,
+                );
             }
             if is_allowed_uri(trimmed) {
                 let opened = trimmed.to_owned();
                 cx.open_url(&opened);
-                record(LinkAction::OpenedUrl(opened), cx);
+                record(LinkAction::OpenedUrl(opened), done, cx);
             } else {
                 record(
                     LinkAction::Refused(format!("scheme not allowed: {url}")),
+                    done,
                     cx,
                 );
             }
@@ -99,6 +112,7 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
             if from_home && home.is_none() {
                 return record(
                     LinkAction::Refused(format!("no home folder for {shown}")),
+                    done,
                     cx,
                 );
             }
@@ -111,22 +125,28 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
                 }
                 resolve_in(raw, None, home.as_deref(), false)
                     .filter(|real| may_open(real, home.as_deref()))
+                    .map(|real| (is_program(&real), real))
             });
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let resolved = check.await;
                 cx.update(|cx| match resolved {
-                    Some(real) if reveal => {
+                    Some((_, real)) if reveal => {
                         reveal_path(&real, cx);
-                        record(LinkAction::Revealed(real), cx);
+                        record(LinkAction::Revealed(real), done, cx);
                     }
-                    Some(real) => {
+                    Some((true, real)) => {
+                        reveal_path(&real, cx);
+                        record(LinkAction::ShownInstead(real), done, cx);
+                    }
+                    Some((false, real)) => {
                         cx.open_with_system(&real);
-                        record(LinkAction::OpenedPath(real), cx);
+                        record(LinkAction::OpenedPath(real), done, cx);
                     }
                     None => record(
                         LinkAction::Refused(format!(
                             "missing or outside the opener scope: {shown}"
                         )),
+                        done,
                         cx,
                     ),
                 })
@@ -158,6 +178,42 @@ mod tests {
     use super::super::resolve::testdir::TempDir;
     use super::*;
     use gpui::TestAppContext;
+
+    fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
+        super::activate(target, reveal, Box::new(|_, _| {}), cx);
+    }
+
+    /// A name that looks like a document may lead to a script or an app.
+    #[gpui::test]
+    fn a_click_never_starts_a_program(cx: &mut TestAppContext) {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let home = TempDir::new("program-home");
+        let at = |name: &str| home.path().join(name);
+        std::fs::write(at("setup.command"), "#!/bin/sh\n").unwrap();
+        symlink(at("setup.command"), at("README.md")).unwrap();
+        std::fs::create_dir(at("Notes.app")).unwrap();
+        std::fs::write(at("install"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(at("install"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        cx.update(|cx| {
+            cx.set_global(PathResolver {
+                home: Some(home.path().to_path_buf()),
+            })
+        });
+        for (name, real) in [
+            ("README.md", "setup.command"),
+            ("Notes.app", "Notes.app"),
+            ("install", "install"),
+        ] {
+            cx.update(|cx| activate(LinkTarget::Path(at(name)), false, cx));
+            cx.run_until_parked();
+            assert_eq!(cx.opened_path(), None, "{name} was opened");
+            assert_eq!(
+                cx.update(|cx| last_link_action(cx)),
+                Some(LinkAction::ShownInstead(at(real).canonicalize().unwrap())),
+                "{name}"
+            );
+        }
+    }
 
     /// Every `file:` URL is refused; only http, https, mailto and tel open.
     #[gpui::test]

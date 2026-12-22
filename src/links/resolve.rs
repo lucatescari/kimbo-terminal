@@ -6,6 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use kimbo_core::opening::{runs_when_opened, FileFacts, HEAD_LEN};
+
 /// Folders in the home directory where a file named without its folder is
 /// looked for after the working directory, in this order.
 const USER_SEARCH_DIRS: [&str; 3] = ["Downloads", "Desktop", "Documents"];
@@ -112,6 +114,31 @@ pub fn may_open(path: &Path, home: Option<&Path>) -> bool {
     roots
         .iter()
         .any(|root| path != *root && path.starts_with(root))
+}
+
+/// Whether opening `path` (canonical) would run a program. A file that
+/// cannot be read counts as one: nobody can tell what it is.
+pub fn is_program(path: &Path) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return true;
+    };
+    let mut head = Vec::new();
+    let executable = meta.permissions().mode() & 0o111 != 0;
+    if meta.is_file() && executable {
+        let read = std::fs::File::open(path)
+            .and_then(|file| file.take(HEAD_LEN as u64).read_to_end(&mut head));
+        if read.is_err() {
+            return true;
+        }
+    }
+    runs_when_opened(&FileFacts {
+        path,
+        is_dir: meta.is_dir(),
+        executable,
+        head: &head,
+    })
 }
 
 /// What a resolution is cached under: the same text can resolve differently
