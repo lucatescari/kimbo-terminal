@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::fd::RawFd;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -19,13 +20,17 @@ use super::{
     event_bytes, flush_input, lock, queue_engine_replies, PaneState, Shared, FRAME_INTERVAL,
     MAX_QUEUED_EVENTS, MAX_QUEUED_EVENT_BYTES, READ_CHUNK, READ_SETTLE,
 };
-use crate::engine::{ClipboardKind, EngineEvent};
+use crate::engine::{ClipboardKind, EngineEvent, TerminalEngine};
 
 /// How long the reader sleeps in `poll` with nothing to read. `Drop` wakes
 /// it through the wake pipe, so this is only a backstop.
 const IDLE_POLL: Duration = Duration::from_secs(60);
 /// How long to wait for the shell's exit status after its output ended.
 const EXIT_STATUS_WAIT: Duration = Duration::from_secs(2);
+
+/// What a pane shows once its engine failed.
+const ENGINE_FAILED: &[u8] =
+    b"[Kimbo had an internal error in this pane and ended its program]\r\n";
 
 /// EIO, the same on macOS and Linux: what a PTY master read returns once
 /// the slave side closed.
@@ -133,7 +138,10 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
         if hold_due.is_some_and(|t| t <= Instant::now()) {
             // Nobody measured the image in time (a hidden pane, or no
             // view): release it so queries behind it are answered.
-            hold_due = expire_hold(shared, pty, &mut events);
+            let Ok(due) = expire_hold(shared, pty, &mut events) else {
+                break;
+            };
+            hold_due = due;
             wake.output(shared);
         }
         if !pty_ready.readable {
@@ -162,7 +170,10 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
                 break;
             }
         };
-        hold_due = feed(shared, pty, &buf[..n], &mut events);
+        let Ok(due) = feed(shared, pty, &buf[..n], &mut events) else {
+            break;
+        };
+        hold_due = due;
         wake.output(shared);
     }
 
@@ -174,34 +185,64 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
     wake.fire(shared);
 }
 
-/// Feed `bytes` (one read, at most [`READ_CHUNK`]) in one hold of the
-/// engine lock, write the engine's replies back and queue its events.
-/// Returns when an inline image now holding the output must be released.
+/// The engine panicked; [`with_engine`] cleaned up after it.
+struct EngineFailed;
+
+/// Runs `step` in one hold of the engine lock.
+///
+/// A panic in it leaves the engine changed halfway, and the UI reads the
+/// same engine next. So before the lock is released, a new one that says
+/// what happened takes its place, and the program is ended: nobody would
+/// read its output any more.
 ///
 /// The lock is released fairly: a thread waiting for it (the UI) gets it
 /// before this thread can lock it again for the next read. A plain unlock
 /// lets the reader, which relocks within microseconds, win the race again
 /// and again during a flood.
+fn with_engine<R>(
+    shared: &Shared,
+    pty: &Mutex<PtySession>,
+    step: impl FnOnce(&mut dyn TerminalEngine) -> R,
+) -> Result<R, EngineFailed> {
+    let mut engine = shared.engine.lock();
+    let done = catch_unwind(AssertUnwindSafe(|| step(&mut **engine)));
+    if done.is_err() {
+        log::error!("pane reader: the engine failed; the pane ends");
+        let (cols, rows) = engine.size();
+        *engine = crate::engine::new_engine(cols, rows, usize::from(rows));
+        engine.feed(ENGINE_FAILED);
+    }
+    parking_lot::MutexGuard::unlock_fair(engine);
+    done.map_err(|_| {
+        lock(pty).kill_tree();
+        EngineFailed
+    })
+}
+
+/// Feed `bytes` (one read, at most [`READ_CHUNK`]) in one hold of the
+/// engine lock, write the engine's replies back and queue its events.
+/// Returns when an inline image now holding the output must be released.
 fn feed(
     shared: &Shared,
     pty: &Mutex<PtySession>,
     bytes: &[u8],
     events: &mut Vec<EngineEvent>,
-) -> Option<Instant> {
-    let mut engine = shared.engine.lock();
-    engine.feed(bytes);
-    let hold_due = engine.expire_image_hold(Instant::now());
-    engine.drain_events(events);
-    // Under the engine lock, so replies made on the UI thread (resize,
-    // theme) and here reach the program in the order they were made.
-    let _ = queue_engine_replies(shared, pty, &mut **engine);
-    shared.output_seq.fetch_add(1, Ordering::SeqCst);
-    parking_lot::MutexGuard::unlock_fair(engine);
+) -> Result<Option<Instant>, EngineFailed> {
+    let hold_due = with_engine(shared, pty, |engine| {
+        engine.feed(bytes);
+        let hold_due = engine.expire_image_hold(Instant::now());
+        engine.drain_events(events);
+        // Under the engine lock, so replies made on the UI thread (resize,
+        // theme) and here reach the program in the order they were made.
+        let _ = queue_engine_replies(shared, pty, engine);
+        shared.output_seq.fetch_add(1, Ordering::SeqCst);
+        hold_due
+    })?;
     shared
         .bytes_fed
         .fetch_add(bytes.len() as u64, Ordering::Relaxed);
     queue_events(shared, events);
-    hold_due
+    Ok(hold_due)
 }
 
 /// Release an inline image hold whose time ran out, as [`feed`] does with
@@ -210,14 +251,15 @@ fn expire_hold(
     shared: &Shared,
     pty: &Mutex<PtySession>,
     events: &mut Vec<EngineEvent>,
-) -> Option<Instant> {
-    let mut engine = shared.engine.lock();
-    let hold_due = engine.expire_image_hold(Instant::now());
-    engine.drain_events(events);
-    let _ = queue_engine_replies(shared, pty, &mut **engine);
-    parking_lot::MutexGuard::unlock_fair(engine);
+) -> Result<Option<Instant>, EngineFailed> {
+    let hold_due = with_engine(shared, pty, |engine| {
+        let hold_due = engine.expire_image_hold(Instant::now());
+        engine.drain_events(events);
+        let _ = queue_engine_replies(shared, pty, engine);
+        hold_due
+    })?;
     queue_events(shared, events);
-    hold_due
+    Ok(hold_due)
 }
 
 /// Move `events` into the pane's queue, within its count and byte caps.

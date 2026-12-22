@@ -472,7 +472,7 @@ impl Core {
         let (cols, rows) = p.grid_size(img, self.reports.cell_px);
         let bottom = top + (rows.max(1) as usize) - 1;
         let left = u32::from(col);
-        Some(((top, bottom), (left, left + cols.max(1) - 1)))
+        Some(((top, bottom), (left, left.saturating_add(cols.max(1) - 1))))
     }
 
     /// Removes the pin placements over the active cell `(x, y)`, those

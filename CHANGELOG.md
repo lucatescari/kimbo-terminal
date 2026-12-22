@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Programs, also ones on another machine over SSH, can no longer use picture commands to find out which files are on your Mac. Only PNG pictures, and picture data in temporary folders, still get an answer of their own.
 - A program that keeps naming large files as pictures no longer makes Kimbo stutter.
 - With Kimbo's shell integration, the question before pasting several lines now also comes when an earlier command left the terminal saying that a paste is safe.
+- If Kimbo itself fails while it reads a program's output, the pane now says so and ends. Before, it looked alive but no longer reacted.
 
 ## 2.1.1 - 2026-12-22
 

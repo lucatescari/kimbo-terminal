@@ -656,3 +656,15 @@ fn files_give_a_limited_number_of_bytes_in_one_feed() {
     t.feed(&send(5..=5));
     assert_eq!(reply(&mut t), "\x1b_Gi=5;OK\x1b\\", "the next feed may");
 }
+
+#[test]
+fn a_placement_wider_than_any_screen_can_be_deleted_at_the_cursor() {
+    let mut t = term();
+    t.feed(b"\x1b[1;5H");
+    t.feed(&apc(
+        "a=T,i=1,f=24,s=1,v=1,c=4294967295,r=1,C=1,q=2",
+        "AAAA",
+    ));
+    t.feed(&apc("a=d,d=c", ""));
+    assert!(t.kitty_graphics().placements.is_empty());
+}
