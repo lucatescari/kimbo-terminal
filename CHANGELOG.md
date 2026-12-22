@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Each pane is on its own: a shell no longer holds the terminals of other panes open, and programs end as they should when the program they write to is gone.
 - Closing a tab or quitting right after opening a tab no longer asks about a program that is still running when there is none.
 - The Claude panel no longer reads a session's whole transcript again every two seconds. Long sessions use much less CPU.
 - The pulsing dot of a busy tab no longer redraws the window with every frame of the display, which saves CPU and battery while Claude works.
