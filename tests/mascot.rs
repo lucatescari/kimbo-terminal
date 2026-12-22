@@ -530,6 +530,55 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
     );
 }
 
+/// Asleep, the badge lies still and asks for no frames once its zzz is
+/// gone; a key wakes it.
+#[gpui::test]
+async fn asleep_it_draws_no_motion_frames(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    advance(&mut vcx, Duration::from_secs(120));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
+    advance(&mut vcx, Duration::from_millis(1700));
+    assert!(overlays(&mut vcx, handle).is_empty(), "the zzz is gone");
+    assert_eq!(frames_over_half_a_second(&mut vcx, handle), 0, "asleep");
+
+    vcx.simulate_keystrokes("a");
+    advance(&mut vcx, Duration::from_secs(3));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
+    assert!(
+        frames_over_half_a_second(&mut vcx, handle) >= 3,
+        "a key wakes it"
+    );
+}
+
+/// With "Rest when idle" off, both windows' badges sway in their sleep;
+/// switched on again, both lie still at once.
+#[gpui::test]
+async fn rest_when_idle_applies_to_sleeping_badges_in_every_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    past_greeting(&mut vcx_a);
+    let (b, mut vcx_b) = open(cx).await;
+    past_greeting(&mut vcx_b);
+    let rests = |vcx: &mut VisualTestContext, on: bool| {
+        vcx.update(|_, cx| kimbo::settings::update(cx, |s| s.prefs.kimbo_rests = on));
+        vcx.run_until_parked();
+    };
+    rests(&mut vcx_a, false);
+    advance(&mut vcx_b, Duration::from_secs(122));
+    for (vcx, handle) in [(&mut vcx_a, a), (&mut vcx_b, b)] {
+        vcx.update(|window, _| window.activate_window());
+        assert_eq!(face(vcx, handle), Some(Mood::Sleepy));
+        assert!(frames_over_half_a_second(vcx, handle) >= 3, "it sways");
+    }
+    rests(&mut vcx_a, true);
+    for (vcx, handle) in [(&mut vcx_a, a), (&mut vcx_b, b)] {
+        vcx.update(|window, _| window.activate_window());
+        assert_eq!(frames_over_half_a_second(vcx, handle), 0, "it lies still");
+    }
+}
+
 /// A program that turns on `setup` modes, prints `ready`, then shows every
 /// byte it receives as hex.
 fn hex_command(setup: &str) -> Vec<String> {

@@ -25,6 +25,7 @@ use crate::settings_ui::SettingsView;
 use crate::ui::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 
 const SHOW: &str = "Show Kimbo";
+const RESTS: &str = "Rest when idle";
 const CORNER: &str = "Corner";
 const SHELL: &str = "Enable shell integration";
 /// The skin picker's section (new in Kimbo 2).
@@ -71,6 +72,7 @@ struct State {
 pub(super) struct Kimbo {
     corner: Entity<Select>,
     show_focus: FocusHandle,
+    rests_focus: FocusHandle,
     /// One focus handle per skin card, in [`skin::all`]'s order.
     skin_focus: Vec<FocusHandle>,
     shell_focus: FocusHandle,
@@ -120,6 +122,7 @@ impl Kimbo {
         let mut page = Kimbo {
             corner,
             show_focus: cx.focus_handle(),
+            rests_focus: cx.focus_handle(),
             skin_focus: skin::all().iter().map(|_| cx.focus_handle()).collect(),
             shell_focus: cx.focus_handle(),
             copy_focus: cx.focus_handle(),
@@ -380,6 +383,10 @@ impl PageBody for Kimbo {
         .track_focus(&self.shell_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.kimbo.shell_integration = on))
         .into_any_element();
+        let rests = switch("kimbo-rests", current.prefs.kimbo_rests, false, RESTS)
+            .track_focus(&self.rests_focus)
+            .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.kimbo_rests = on))
+            .into_any_element();
         let footer = self.footer(cx);
         vec![
             Section {
@@ -394,6 +401,15 @@ impl PageBody for Kimbo {
                         ),
                         code: None,
                         control: show,
+                    },
+                    Row {
+                        title: RESTS.into(),
+                        description: Some(
+                            "After two minutes without typing, Kimbo falls asleep and lies still, which saves battery. Off: Kimbo keeps moving."
+                                .into(),
+                        ),
+                        code: None,
+                        control: rests,
                     },
                     Row {
                         title: CORNER.into(),
@@ -433,6 +449,7 @@ impl PageBody for Kimbo {
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out = vec![
             (SHOW.into(), self.show_focus.clone()),
+            (RESTS.into(), self.rests_focus.clone()),
             (CORNER.into(), self.corner.focus_handle(cx)),
         ];
         out.extend(

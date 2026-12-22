@@ -918,10 +918,11 @@ fn glyph_width(spec: &motion::OverlaySpec, window: &Window) -> f32 {
 
 impl Mascot {
     /// `scene` with its body in motion, or at rest when it is still. A slow
-    /// loop draws fewer frames unless the badge is `busy`.
-    fn moving_body(&self, scene: Scene, mood: Mood, busy: bool) -> AnyElement {
+    /// loop draws fewer frames unless the badge is `busy`. `asleep`: the
+    /// body lies still, and only what else is `busy` asks for frames.
+    fn moving_body(&self, scene: Scene, mood: Mood, busy: bool, asleep: bool) -> AnyElement {
         let body = div().absolute().left_0().top_0().size_full();
-        if scene.still {
+        if scene.still || (asleep && !busy) {
             scene.draw(body, Transform::IDENTITY).into_any_element()
         } else {
             let motion = motion::body(mood);
@@ -937,7 +938,11 @@ impl Mascot {
                 animation,
                 move |el, t| {
                     frames.set(frames.get() + 1);
-                    let pose = motion.pose(t);
+                    let pose = if asleep {
+                        Transform::IDENTITY
+                    } else {
+                        motion.pose(t)
+                    };
                     last_pose.set(pose);
                     scene.draw(el, pose)
                 },
@@ -959,8 +964,9 @@ impl Render for Mascot {
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();
         let dragging = self.press.is_some();
-        let dress =
-            Dress::new(mood, dragging).in_skin(&crate::settings::current(cx).prefs.kimbo_skin);
+        let prefs = &crate::settings::current(cx).prefs;
+        let asleep = mood == Mood::Sleepy && prefs.kimbo_rests;
+        let dress = Dress::new(mood, dragging).in_skin(&prefs.kimbo_skin);
         let from = self.dress_now(dress, now, still);
         self.shown_mood = Some(mood);
         self.shown_picture = Some(dress.picture);
@@ -1002,7 +1008,7 @@ impl Render for Mascot {
             window.request_animation_frame();
         }
 
-        let body = self.moving_body(scene, mood, busy);
+        let body = self.moving_body(scene, mood, busy, asleep);
 
         let downs = this.clone();
         let ups = this.clone();
