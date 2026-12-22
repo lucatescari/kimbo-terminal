@@ -32,7 +32,7 @@ use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::row::PromptKind;
 
-use super::{Core, PromptClick, Terminal};
+use super::{Core, Mode, PromptClick, Terminal};
 
 /// Ghostty's limit on a title, in bytes.
 const MAX_TITLE: usize = 1024;
@@ -528,7 +528,13 @@ impl Core {
                         .set_prompt(PromptKind::None);
                 }
             }
-            SemanticAction::EndCommand => self.set_semantic_output(),
+            SemanticAction::EndCommand => {
+                self.set_semantic_output();
+                // Not in Ghostty: a command that left bracketed paste on
+                // would speak for a shell that may not know it. One that
+                // does sets it again when it reads the next line, after `D`.
+                self.modes.set(Mode::BracketedPaste, false);
+            }
         }
         if let Some(event) = prompt_event(sp) {
             self.events.push(Event::Prompt(event));

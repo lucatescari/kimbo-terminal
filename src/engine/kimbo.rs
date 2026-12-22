@@ -574,4 +574,20 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!((first, second), (4, 1));
     }
+
+    /// Output can turn bracketed paste on and leave it on. With shell
+    /// integration that lasts until the command ends; a shell that supports
+    /// it turns it on again when it reads the next line.
+    #[test]
+    fn bracketed_paste_left_on_by_a_command_ends_with_it() {
+        let mut e = KimboVtEngine::new(80, 5, 20);
+        let lines = "one\ntwo";
+        e.feed(b"\x1b]133;C\x1b\\\x1b[?2004h");
+        assert!(!e.paste_presses_return(lines), "the program may take it");
+        e.feed(b"\x1b]133;D;0\x1b\\\x1b]133;A;redraw=0\x1b\\$ ");
+        assert!(e.paste_presses_return(lines), "bash 3.2 does not");
+
+        e.feed(b"\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\\x1b]133;A;redraw=0\x1b\\\x1b[?2004h$ ");
+        assert!(!e.paste_presses_return(lines), "zsh at its prompt does");
+    }
 }
