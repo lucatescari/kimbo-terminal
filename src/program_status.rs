@@ -20,7 +20,7 @@ use kimbo_vt::osc::StatusReport;
 use crate::claude::activity::{tab_activity, Activity, PaneActivity};
 use crate::claude::monitor::ClaudeMonitor;
 use crate::claude::probe::program_running;
-use crate::host::{self, Badge};
+use crate::host;
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(2);
 
@@ -69,20 +69,24 @@ pub fn activity_of_tab(cx: &App, panes: &[PaneId]) -> PaneActivity {
     tab_activity(&each)
 }
 
-/// Why pane `pane` wants the user, if it does; `badge` is what it raised
+/// A program in pane `pane` says that it waits for the user.
+pub fn waits(cx: &App, pane: PaneId) -> bool {
+    let shown = cx.try_global::<ProgramStatuses>().map(|s| &s.shown);
+    shown
+        .and_then(|shown| shown.get(&pane))
+        .is_some_and(|a| a.activity == Activity::Waiting)
+}
+
+/// Why pane `pane` wants the user, if it does; `unseen` is what it raised
 /// and they have not looked at since.
-pub fn need_of(cx: &App, pane: PaneId, badge: Option<Badge>) -> Option<Need> {
+pub fn need_of(cx: &App, pane: PaneId, unseen: Option<Need>) -> Option<Need> {
     if ClaudeMonitor::global(cx).tab_activity_for(&[pane]).activity == Activity::Waiting {
         return Some(Need::Waiting);
     }
     if activity_of_tab(cx, &[pane]).activity == Activity::Waiting {
         return Some(Need::Reported);
     }
-    match badge? {
-        Badge::Perm => Some(Need::Reported),
-        Badge::Stop => Some(Need::Finished),
-        Badge::Bell => None,
-    }
+    unseen
 }
 
 fn shown_as(board: &StatusBoard) -> Option<PaneActivity> {

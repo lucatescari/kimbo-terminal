@@ -48,7 +48,7 @@ impl KimboWindow {
 fn go_from(from: Option<PaneId>, cx: &mut App) {
     let panes: Vec<_> = host::panes(cx)
         .into_iter()
-        .map(|pane| (pane.id, need_of(cx, pane.id, pane.badge)))
+        .map(|pane| (pane.id, need_of(cx, pane.id, pane.unseen)))
         .collect();
     if let Some(pane) = next_pane(&panes, from) {
         host::focus_pane(cx, pane, true);

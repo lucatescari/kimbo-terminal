@@ -3,6 +3,7 @@
 //! (or without one) every call here finds nothing and does nothing.
 
 use gpui::{AnyWindowHandle, App, Global, Window};
+use kimbo_core::attention::Need;
 use kimbo_core::panes::PaneId;
 use kimbo_core::settings::SplitTarget;
 
@@ -26,8 +27,8 @@ pub struct HostPane {
     pub pid: u32,
     /// It is in its window's tab in front.
     pub front: bool,
-    /// What happened in it that the user has not looked at since.
-    pub badge: Option<Badge>,
+    /// What it raised and the user has not looked at since.
+    pub unseen: Option<Need>,
 }
 
 /// The tab of a pane [`badge_pane`] marked, as a notification shows it.
@@ -36,6 +37,8 @@ pub struct BadgedPane {
     pub label: String,
     /// The last component of the pane's folder.
     pub folder: Option<String>,
+    /// It has the focus, in the tab in front and under no dialog.
+    pub in_front: bool,
 }
 
 /// The shell's answers. Each reads or acts on the open windows; a window
@@ -51,7 +54,7 @@ pub struct WindowHost {
     pub focus_pane: fn(&mut App, PaneId, bool),
     /// Badges a pane in the given window: its tab when the tab is hidden,
     /// the pane when its tab is in front and another pane has the focus.
-    pub badge_pane: fn(&mut App, AnyWindowHandle, PaneId, Badge) -> Option<BadgedPane>,
+    pub badge_pane: fn(&mut App, AnyWindowHandle, PaneId, Need) -> Option<BadgedPane>,
     /// Runs a command beside a pane, as the target says; gives the window
     /// it opened in.
     pub open_lineage: fn(&mut App, PaneId, Vec<String>, SplitTarget) -> Option<AnyWindowHandle>,
@@ -94,9 +97,9 @@ pub fn badge_pane(
     cx: &mut App,
     window: AnyWindowHandle,
     pane: PaneId,
-    badge: Badge,
+    need: Need,
 ) -> Option<BadgedPane> {
-    get(cx).and_then(|h| (h.badge_pane)(cx, window, pane, badge))
+    get(cx).and_then(|h| (h.badge_pane)(cx, window, pane, need))
 }
 
 /// [`WindowHost::open_lineage`].

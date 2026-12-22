@@ -7,15 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. Claude Code itself reports faster this way. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
+- Press ⌘J to go to the next agent that waits for you or finished, in any window. You can change the key in Settings. The tab list of the command palette also says what each tab is doing.
+- After a restart, Kimbo offers to resume the Claude sessions that ran in your panes. One click on the message resumes them, each in its old pane and folder. Nothing starts by itself, and a pane you already work in is left alone. The command palette can also resume only the session of the pane you are in.
+
+### Changed
+
+- Claude's messages are clearer. You get none for the pane you are looking at. Kimbo now goes by what Claude says a message is about, not by its words, so questions from Claude's tools show up too.
+
+### Fixed
+
+- Kimbo finds `claude` when only your `.zshrc` knows where it is, for example with nvm. This also helps when a branched conversation opens in a split.
+- When Kimbo cannot read the file with your saved tabs, it now keeps a copy (`session.json.bak`) instead of writing over it.
+
 ## 2.1.2 - 2026-12-22
 
 ### Added
 
-- Press ⌘J to go to the next agent that waits for you or finished, in any window. You can change the key in Settings. The tab list of the command palette also says what each tab is doing.
-- After a restart, Kimbo offers to resume the Claude sessions that ran in your panes. One click on the message resumes them, each in its old pane and folder. Nothing starts by itself. The command palette can also resume only the session of the pane you are in.
-- Kimbo finds `claude` when only your `.zshrc` knows where it is, for example with nvm. This also helps when a branched conversation opens in a split.
-- When Kimbo cannot read the file with your saved tabs, it now keeps a copy (`session.json.bak`) instead of writing over it.
-- Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
 - Kimbo keeps its own warnings and errors in `kimbo.log`, next to its settings, to help with bug reports. The file stays on your Mac, holds nothing from your terminals and takes 2 MB at most. Kimbo also tells you when it cannot save your tabs.
 - Kimbo tells you when a shell cannot start, for example because too many terminals are open. Before, a new tab or split just did not appear.
 - ⌘G and ⌘⇧G go to the next and previous match while the find bar is open, also when you type in the terminal. They are in the Edit menu too.

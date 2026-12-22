@@ -161,6 +161,7 @@ fn event(session: &str, kind: NotifyKind, ts: u64) -> NotifyEvent {
             NotifyKind::Notification => Some(PERM.into()),
             NotifyKind::Stop => None,
         },
+        about: None,
     }
 }
 
@@ -336,6 +337,50 @@ async fn permission_in_front_tab_badges_the_pane(cx: &mut TestAppContext) {
     assert_eq!(shown[0].kind, ToastKind::NeedsPermission);
 }
 
+/// The pane the user looks at needs no message; the same pane does once the
+/// focus is elsewhere.
+#[gpui::test]
+async fn the_watched_pane_gets_no_message(cx: &mut TestAppContext) {
+    let fx = install(cx, true);
+    let (handle, mut vcx) = open(cx).await;
+    let (_, pid) = panes(&mut vcx, handle, 0)[0];
+    let session = fx.claude_in(pid);
+    tick(&mut vcx);
+    send(&mut vcx, event(&session, NotifyKind::Notification, 1000));
+    send(&mut vcx, event(&session, NotifyKind::Stop, 5000));
+    assert!(toasts(&mut vcx, handle).is_empty());
+
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(SplitDirection::Right, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    send(&mut vcx, event(&session, NotifyKind::Stop, 9000));
+    assert_eq!(toasts(&mut vcx, handle).len(), 1);
+}
+
+/// Claude's own type decides, not the words of the message.
+#[gpui::test]
+async fn the_type_of_a_notification_decides(cx: &mut TestAppContext) {
+    let (_fx, handle, mut vcx, _, session) =
+        hidden_session_in(cx, false, Some("pinned-proj")).await;
+    let typed = |about: &str, ts| NotifyEvent {
+        about: Some(about.into()),
+        ..event(&session, NotifyKind::Notification, ts)
+    };
+    send(&mut vcx, typed("idle_prompt", 1000));
+    assert!(toasts(&mut vcx, handle).is_empty(), "PERM says permission");
+    send(&mut vcx, typed("elicitation_dialog", 2000));
+    let tab = label(&mut vcx, handle, 0);
+    let shown = toasts(&mut vcx, handle);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].message,
+        format!("Claude is waiting for you in {tab}")
+    );
+}
+
 #[gpui::test]
 async fn unfocused_window_gets_a_system_notification(cx: &mut TestAppContext) {
     // A known folder for the pane and a known tab name: the body is a
@@ -433,8 +478,13 @@ async fn unknown_and_recycled_sessions_are_dropped(cx: &mut TestAppContext) {
     let both = panes(&mut avcx, a, 0);
     let (p, pid) = both[0];
     let session = fx.claude_in(pid);
-    // B runs Claude too, a session of its own.
-    let (_, b_pid) = panes(&mut bvcx, b, 0)[0];
+    // B runs Claude too, a session of its own, in the pane without the focus.
+    b.update(&mut bvcx, |root, window, cx| {
+        root.split(SplitDirection::Right, window, cx)
+    })
+    .unwrap();
+    bvcx.run_until_parked();
+    let (b_pane, b_pid) = panes(&mut bvcx, b, 0)[0];
     let b_session = fx.claude_in(b_pid);
     tick(&mut avcx);
 
@@ -454,6 +504,12 @@ async fn unknown_and_recycled_sessions_are_dropped(cx: &mut TestAppContext) {
     send(&mut avcx, event(&b_session, NotifyKind::Stop, 1));
     assert_eq!(toasts(&mut bvcx, b).len(), 1, "B's own session");
     assert!(toasts(&mut avcx, a).is_empty(), "B's session toasted in A");
+    assert!(pane_badges(&mut bvcx, b).contains(&(b_pane, Some(Badge::Stop))));
+    b.update(&mut bvcx, |root, window, cx| {
+        root.focus_pane(b_pane, window, cx)
+    })
+    .unwrap();
+    bvcx.run_until_parked();
 
     a.update(&mut avcx, |root, window, cx| {
         root.close_pane(0, p, window, cx)

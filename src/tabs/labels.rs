@@ -6,6 +6,14 @@ use crate::host::Badge;
 use crate::panes::PaneId;
 use crate::program_status;
 use gpui::App;
+use kimbo_core::attention::{Need, Raiser};
+
+fn badge_for(need: Need) -> Badge {
+    match need {
+        Need::Finished => Badge::Stop,
+        Need::Reported | Need::Waiting => Badge::Perm,
+    }
+}
 
 /// A dot tooltip's reason is cut to this many characters.
 pub const DOT_REASON_MAX: usize = 120;
@@ -92,24 +100,56 @@ impl Tabs {
         }
     }
 
-    /// Something happened in `pane` of tab `ix`: the tab gets `badge` when
-    /// it is hidden, the pane when another one has the focus.
-    pub(crate) fn mark(&mut self, ix: usize, pane: PaneId, badge: Badge) {
+    /// `pane` of tab `ix` has `need`, which `by` raised. Nothing when the
+    /// user looks at it. Else it is unseen, and the tab gets a badge when it
+    /// is hidden, the pane when another one has the focus.
+    pub(crate) fn mark(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        by: Raiser,
+        need: Need,
+        window_active: bool,
+    ) {
+        if self.watched(ix, pane, window_active) {
+            return;
+        }
+        if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {
+            slot.unseen.raise(by, need);
+        }
+        let badge = badge_for(need);
         if ix != self.active() {
-            if self.set_badge(ix, badge) {
-                self.tabs[ix].badged_pane = Some(pane);
-            }
+            self.set_badge(ix, badge);
         } else if self.tabs[ix].panes.active() != pane {
             self.tabs[ix].panes.set_pane_badge(pane, Some(badge));
         }
     }
 
-    /// The badge that `pane` of tab `ix` raised and the user has not looked
-    /// at since, on the pane or on its tab.
-    pub(crate) fn badge_of_pane(&self, ix: usize, pane: PaneId) -> Option<Badge> {
-        let tab = self.tabs.get(ix)?;
-        let on_tab = tab.badge.filter(|_| tab.badged_pane == Some(pane));
-        tab.panes.pane_badge(pane).max(on_tab)
+    /// What `pane` of tab `ix` raised and the user has not looked at since.
+    pub(crate) fn unseen_need(&self, ix: usize, pane: PaneId) -> Option<Need> {
+        self.tabs.get(ix)?.panes.slot(pane)?.unseen.need()
+    }
+
+    /// Takes back what programs asked of the user that do not wait any
+    /// more, and the badges that said so.
+    pub(crate) fn settle_asks(&mut self, cx: &App) {
+        for tab in self.tabs.iter_mut() {
+            let mut settled = false;
+            for (id, slot) in tab.panes.slots_mut() {
+                if program_status::waits(cx, id) || !slot.unseen.program_goes_on() {
+                    continue;
+                }
+                settled = true;
+                if slot.badge == Some(Badge::Perm) {
+                    slot.badge = slot.unseen.need().map(badge_for);
+                }
+            }
+            if settled && tab.badge == Some(Badge::Perm) {
+                let left = tab.panes.slots().filter_map(|(_, slot)| slot.unseen.need());
+                let bell = (!tab.bell_panes.is_empty()).then_some(Badge::Bell);
+                tab.badge = left.max().map(badge_for).or(bell);
+            }
+        }
     }
 
     pub fn badge(&self, ix: usize) -> Option<Badge> {

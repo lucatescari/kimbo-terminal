@@ -69,7 +69,6 @@ pub use hibernation::COMPRESS_BUSY_AFTER;
 pub use hibernation::HIBERNATE_HIDDEN_FOR;
 pub use hibernation::HIBERNATE_IDLE_FOR;
 pub use labels::DOT_REASON_MAX;
-pub(crate) use resuming::pane_text;
 
 /// How often the working folder of the tab in front is read from its
 /// shell.
@@ -96,10 +95,8 @@ struct Tab {
     /// The most urgent thing that happened since the tab was last
     /// selected ([`Tabs::set_badge`]).
     badge: Option<Badge>,
-    /// The pane `badge` came from, when [`Tabs::mark`] set it.
-    badged_pane: Option<PaneId>,
     /// The panes whose bell gave the tab [`Badge::Bell`] since it was
-    /// last selected ([`Tabs::clear_watched_bell`]).
+    /// last selected ([`Tabs::note_watched`]).
     bell_panes: Vec<PaneId>,
     rest: Rest,
     /// Wall time of the last `hibernate()` call, which runs on the UI
@@ -348,7 +345,7 @@ impl Tabs {
         if !tab.panes.focus(pane) {
             return;
         }
-        self.clear_watched_bell(window.is_window_active());
+        self.note_watched(window.is_window_active());
         self.dim_unfocused(self.tabs.active(), cx);
         self.focus_active(window, cx);
         cx.notify();
@@ -586,6 +583,14 @@ impl Tabs {
     /// Where tab `id` is now (`None` once it closed).
     pub fn index_of(&self, id: TabId) -> Option<usize> {
         self.tabs.index_of(id)
+    }
+
+    /// Makes `pane` the focused one of tab `ix`, for when the tab comes to
+    /// the front: its old focused pane is then not taken as looked at.
+    pub(crate) fn focus_ahead(&mut self, ix: usize, pane: PaneId, cx: &mut App) {
+        if self.tabs[ix].panes.focus(pane) {
+            self.dim_unfocused(ix, cx);
+        }
     }
 
     /// Draws every pane of tab `ix` but its focused one dimmed (see

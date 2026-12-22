@@ -67,6 +67,10 @@ impl Tabs {
         let was_hidden = tab.rest.hidden_since.take().is_some();
         tab.badge = None;
         tab.bell_panes.clear();
+        let focused = tab.panes.active();
+        if let Some(slot) = tab.panes.slot_mut(focused) {
+            slot.unseen = Default::default();
+        }
         for (_, slot) in tab.panes.slots_mut() {
             slot.view.update(cx, |view, cx| view.set_visible(true, cx));
         }

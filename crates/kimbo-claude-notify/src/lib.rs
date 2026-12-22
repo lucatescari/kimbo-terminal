@@ -13,6 +13,8 @@ pub struct HookPayload {
     pub session_id: String,
     pub kind: NotifyKind,
     pub message: Option<String>,
+    /// What a `Notification` is about; older versions of Claude send none.
+    pub notification_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,11 +35,12 @@ pub fn parse_hook_payload(stdin: &str) -> Option<HookPayload> {
         "Notification" => NotifyKind::Notification,
         _ => return None,
     };
-    let message = v.get("message").and_then(|m| m.as_str()).map(String::from);
+    let text = |key: &str| v.get(key).and_then(|t| t.as_str()).map(String::from);
     Some(HookPayload {
         session_id,
         kind,
-        message,
+        message: text("message"),
+        notification_type: text("notification_type"),
     })
 }
 
@@ -65,10 +68,12 @@ mod parse_tests {
         let s = r#"{
             "session_id": "abc-123",
             "hook_event_name": "Notification",
-            "message": "Claude needs your permission to use Bash"
+            "message": "Claude needs your permission to use Bash",
+            "notification_type": "permission_prompt"
         }"#;
         let got = parse_hook_payload(s).expect("happy path");
         assert_eq!(got.kind, NotifyKind::Notification);
+        assert_eq!(got.notification_type.as_deref(), Some("permission_prompt"));
         assert_eq!(
             got.message.as_deref(),
             Some("Claude needs your permission to use Bash")
@@ -118,6 +123,7 @@ pub fn encode_event_line(payload: &HookPayload, ts_ms: u64) -> String {
         "kind": kind_str,
         "ts": ts_ms,
         "message": payload.message,
+        "type": payload.notification_type,
     });
     format!("{}\n", v)
 }
@@ -132,6 +138,7 @@ mod encode_tests {
             session_id: "abc-123".into(),
             kind: NotifyKind::Stop,
             message: None,
+            notification_type: None,
         };
         let line = encode_event_line(&p, 1714478531000);
         assert!(line.ends_with('\n'));
@@ -148,6 +155,7 @@ mod encode_tests {
             session_id: "xyz".into(),
             kind: NotifyKind::Notification,
             message: Some("Claude needs your permission".into()),
+            notification_type: None,
         };
         let line = encode_event_line(&p, 1);
         let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();

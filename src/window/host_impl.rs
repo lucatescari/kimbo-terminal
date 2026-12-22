@@ -3,7 +3,9 @@
 
 use gpui::{AnyWindowHandle, App, Window};
 
-use crate::host::{Badge, BadgedPane, HostPane, WindowHost};
+use kimbo_core::attention::{Need, Raiser};
+
+use crate::host::{BadgedPane, HostPane, WindowHost};
 use crate::panes::PaneId;
 use crate::settings::model::SplitTarget;
 use crate::settings_ui::SettingsPage;
@@ -52,7 +54,7 @@ fn panes(cx: &App) -> Vec<HostPane> {
                     id,
                     pid: view.read(cx).pane().pid(),
                     front: ix == tabs.active(),
-                    badge: tabs.badge_of_pane(ix, id),
+                    unseen: tabs.unseen_need(ix, id),
                 });
             }
         }
@@ -90,6 +92,7 @@ fn focus_pane(cx: &mut App, pane: PaneId, activate: bool) {
                 return;
             };
             if tabs.active() != ix {
+                root.tabs_mut().focus_ahead(ix, pane, cx);
                 root.activate_tab(ix, window, cx);
             }
             root.focus_pane(pane, window, cx);
@@ -101,8 +104,9 @@ fn badge_pane(
     cx: &mut App,
     window: AnyWindowHandle,
     pane: PaneId,
-    badge: Badge,
+    need: Need,
 ) -> Option<BadgedPane> {
+    let active = cx.active_window() == Some(window);
     let handle = window.downcast::<KimboWindow>()?;
     handle
         .update(cx, |root, _, cx| {
@@ -113,9 +117,14 @@ fn badge_pane(
                 .pane_info_for(ix, pane)
                 .and_then(|info| info.cwd)
                 .and_then(|cwd| cwd.file_name().map(|n| n.to_string_lossy().into_owned()));
-            root.tabs_mut().mark(ix, pane, badge);
+            let in_front = tabs.watched(ix, pane, true) && !root.dialog_open();
+            root.tabs_mut().mark(ix, pane, Raiser::Claude, need, active);
             cx.notify();
-            Some(BadgedPane { label, folder })
+            Some(BadgedPane {
+                label,
+                folder,
+                in_front,
+            })
         })
         .ok()
         .flatten()

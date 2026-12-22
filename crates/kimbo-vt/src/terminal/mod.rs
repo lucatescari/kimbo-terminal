@@ -602,6 +602,8 @@ pub(crate) struct Core {
     /// Whether the shell redraws its prompt after a resize (OSC 133
     /// `redraw=`; Ghostty's `flags.shell_redraws_prompt`).
     pub(crate) shell_redraws_prompt: Redraw,
+    /// A program reported its status (OSC 7501) since the last reset.
+    status_reported: bool,
     /// What the input encoders read besides the modes (see `input`).
     pub(crate) input: input::InputFlags,
     /// The cursor shape and blink a program gets until it sends DECSCUSR,
@@ -659,6 +661,7 @@ impl Core {
             cwd: None,
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
+            status_reported: false,
             input: input::InputFlags::default(),
             cursor_default: (CursorStyle::Block, false),
             cursor_by_program: false,
