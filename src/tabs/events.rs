@@ -8,7 +8,8 @@ use crate::claude::monitor::ClaudeMonitor;
 use crate::claude::title::classify_title;
 use crate::engine::{ClipboardKind, EngineEvent};
 use crate::host::Badge;
-use crate::panes::{local_osc7_path, PaneId};
+use crate::links::file_url::local_path;
+use crate::panes::PaneId;
 use crate::program_notice::{self, ProgramNotice};
 use crate::term_view::TerminalEvent;
 use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
@@ -210,7 +211,7 @@ impl Tabs {
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {
-                if let Some(path) = local_osc7_path(value) {
+                if let Some(path) = local_path(value) {
                     tab.panes.set_osc7_cwd(pane, path, cx);
                     cx.notify();
                 }

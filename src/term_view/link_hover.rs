@@ -701,7 +701,7 @@ impl TerminalView {
             return false;
         }
         let target = link.target.clone();
-        let reveal = event.modifiers.shift && matches!(target, LinkTarget::Path(_));
+        let reveal = event.modifiers.shift && target.is_file();
         self.links.press = Some(LinkPress {
             target,
             cell,

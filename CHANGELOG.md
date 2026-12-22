@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - ⌘-clicking a file in the terminal never starts a program. Apps and scripts that would run are shown in Finder instead, also when they hide behind the name of a document. A link Kimbo refuses to open now says so.
+- Links that programs such as `ls --hyperlink`, eza and Claude Code put on file names now open.
 
 ## 2.1.1 - 2026-12-22
 

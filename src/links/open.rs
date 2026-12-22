@@ -1,6 +1,5 @@
-//! Opening a link the user ⌘-clicked: URLs through the scheme gate (every
-//! `file:` URL is refused: an OSC 8 label hides its
-//! target, so it could launch an app or script behind innocent text), paths
+//! Opening a link the user ⌘-clicked: URLs through the scheme gate, a
+//! `file://` URL of this Mac as the path it names, and paths
 //! resolved again off the UI thread and only within the opener scope. A
 //! file that would run when opened is shown in Finder instead.
 //! Link text never reaches a shell: gpui hands it to the system opener.
@@ -9,6 +8,7 @@ use std::path::PathBuf;
 
 use gpui::{App, AsyncApp, Global};
 
+use super::file_url::local_path;
 use super::resolve::{is_program, may_open, resolve_in};
 use super::scheme::{is_allowed_uri, trimmable};
 
@@ -36,6 +36,24 @@ impl PathResolver {
 pub enum LinkTarget {
     Url(String),
     Path(PathBuf),
+}
+
+impl LinkTarget {
+    /// The `file:` URL a program linked its text to, without the control
+    /// characters around it.
+    fn file_url(&self) -> Option<&str> {
+        let LinkTarget::Url(url) = self else {
+            return None;
+        };
+        let url = url.trim_matches(trimmable);
+        let scheme = url.get(..5)?;
+        scheme.eq_ignore_ascii_case("file:").then_some(url)
+    }
+
+    /// Whether it names a file, which Finder can show.
+    pub fn is_file(&self) -> bool {
+        matches!(self, LinkTarget::Path(_)) || self.file_url().is_some()
+    }
 }
 
 /// What became of the last activation.
@@ -78,19 +96,19 @@ fn record(action: LinkAction, done: OnDone, cx: &mut App) {
 /// `reveal` or when it is a program, else opened in its default app.
 /// `done` hears the outcome.
 pub fn activate(target: LinkTarget, reveal: bool, done: OnDone, cx: &mut App) {
+    let target = match target.file_url() {
+        Some(url) => match local_path(url) {
+            Some(path) => LinkTarget::Path(path),
+            None => {
+                let why = format!("not a file on this Mac: {url}");
+                return record(LinkAction::Refused(why), done, cx);
+            }
+        },
+        None => target,
+    };
     match target {
         LinkTarget::Url(url) => {
             let trimmed = url.trim_matches(trimmable);
-            if trimmed
-                .get(..5)
-                .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
-            {
-                return record(
-                    LinkAction::Refused(format!("file URL refused: {url}")),
-                    done,
-                    cx,
-                );
-            }
             if is_allowed_uri(trimmed) {
                 let opened = trimmed.to_owned();
                 cx.open_url(&opened);
@@ -215,7 +233,45 @@ mod tests {
         }
     }
 
-    /// Every `file:` URL is refused; only http, https, mailto and tel open.
+    /// `ls --hyperlink`, eza and Claude Code link file names this way.
+    #[gpui::test]
+    fn a_file_url_opens_like_the_path_it_names(cx: &mut TestAppContext) {
+        let home = TempDir::new("fileurl-open");
+        let file = home.path().join("my note.txt");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::write(home.path().join("setup.command"), "x").unwrap();
+        let real = file.canonicalize().unwrap();
+        cx.update(|cx| {
+            cx.set_global(PathResolver {
+                home: Some(home.path().to_path_buf()),
+            })
+        });
+        let h = home.path().display();
+        for url in [
+            format!("file://{h}/my%20note.txt"),
+            format!("file://localhost{h}/my%20note.txt"),
+        ] {
+            assert!(LinkTarget::Url(url.clone()).is_file());
+            cx.update(|cx| activate(LinkTarget::Url(url.clone()), false, cx));
+            cx.run_until_parked();
+            assert_eq!(
+                cx.update(|cx| last_link_action(cx)),
+                Some(LinkAction::OpenedPath(real.clone())),
+                "{url}"
+            );
+        }
+        let program = LinkTarget::Url(format!("file://{h}/setup.command"));
+        cx.update(|cx| activate(program, false, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.opened_path(), Some(real), "the script did not open");
+        assert!(matches!(
+            cx.update(|cx| last_link_action(cx)),
+            Some(LinkAction::ShownInstead(_))
+        ));
+    }
+
+    /// A `file:` URL reaches no further than a printed path, and no other
+    /// computer.
     #[gpui::test]
     fn file_urls_are_scoped_like_paths(cx: &mut TestAppContext) {
         let home = TempDir::new("fileurl-home");
@@ -243,9 +299,9 @@ mod tests {
         let climb = format!("file://{h}/..%2F..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc/hosts");
         for url in [
             "file:///etc/hosts".to_string(),
-            format!("file://{}", file.display()),
-            format!("file://localhost{}", file.display()),
-            format!("file://LOCALHOST{}", file.display()),
+            format!("file://elsewhere.example{}", file.display()),
+            format!("file:{}", file.display()),
+            format!("file://{}/gone.txt", home.path().display()),
             "file://127.0.0.1/etc/hosts".to_string(),
             "file:/etc/hosts".to_string(),
             "file:etc/hosts".to_string(),
