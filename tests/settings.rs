@@ -1144,7 +1144,7 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
 
-const GENERAL_ROWS: [&str; 9] = [
+const GENERAL_ROWS: [&str; 10] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
@@ -1152,6 +1152,7 @@ const GENERAL_ROWS: [&str; 9] = [
     "Preview welcome popup",
     "Flash on bell",
     "Play sound on bell",
+    "Notifications from programs",
     "Option key sends Alt",
     "Ask before pasting several lines",
 ];
@@ -4062,7 +4063,7 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {
         SettingsPage::General => (
-            &["Startup", "Bell", "Keyboard"],
+            &["Startup", "Bell and notifications", "Keyboard"],
             &[
                 "Open on launch",
                 "Default shell",
@@ -4071,6 +4072,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Preview welcome popup",
                 "Flash on bell",
                 "Play sound on bell",
+                "Notifications from programs",
                 "Option key sends Alt",
                 "Ask before pasting several lines",
             ],

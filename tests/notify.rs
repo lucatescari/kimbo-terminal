@@ -527,3 +527,137 @@ async fn system_alerts_are_spaced_per_pane_and_kind(cx: &mut TestAppContext) {
     assert_eq!(cx.shown_system_notifications().len(), 3);
     assert_eq!(vcx.update(|_, cx| alert_sounds(cx)), 3);
 }
+
+/// Types `command` into pane `pane` of tab `tab` and waits until it ran: it
+/// then names its tab `mark`.
+fn run_in(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    (tab, pane): (usize, PaneId),
+    command: &str,
+    mark: &str,
+) {
+    let line = format!("{command}; printf '\\033]0;{mark}\\007'\n");
+    handle
+        .update(vcx, |root, _, cx| {
+            let view = root.tabs().panes(tab).view(pane).unwrap().clone();
+            view.update(cx, |view, cx| view.send_input(line.as_bytes(), cx))
+        })
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while label(vcx, handle, tab) != mark {
+        assert!(std::time::Instant::now() < deadline, "{command} never ran");
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+}
+
+fn notify777(title: &str, body: &str) -> String {
+    format!("printf '\\033]777;notify;{title};{body}\\007'")
+}
+
+/// A program in a hidden tab sends notifications: a badge and a toast in
+/// its own window only, the text cleaned, at most one a second and the same
+/// one not again at once.
+#[gpui::test]
+async fn program_notification_from_a_hidden_tab(cx: &mut TestAppContext) {
+    let _fx = install(cx, false);
+    let (b, mut bvcx) = open(cx).await;
+    let (a, mut vcx) = open(cx).await;
+    let pane = panes(&mut vcx, a, 0)[0].0;
+    a.update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+
+    // U+202E, which would show the rest right to left.
+    let sent = notify777("Build", "all \\342\\200\\256done");
+    run_in(&mut vcx, a, (0, pane), &sent, "one");
+    let shown = toasts(&mut vcx, a);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].message, "Build");
+    assert_eq!(shown[0].detail.as_deref(), Some("all done"));
+    assert_eq!(shown[0].kind, ToastKind::Info);
+    assert_eq!(tab_badges(&mut vcx, a), vec![Some(Badge::Bell), None]);
+    assert!(cx.shown_system_notifications().is_empty(), "active window");
+    assert!(toasts(&mut bvcx, b).is_empty(), "window B got a toast");
+    assert_eq!(tab_badges(&mut bvcx, b), vec![None]);
+
+    run_in(&mut vcx, a, (0, pane), &notify777("Build", "again"), "two");
+    assert_eq!(toasts(&mut vcx, a).len(), 1, "within the same second");
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    run_in(&mut vcx, a, (0, pane), &sent, "three");
+    assert_eq!(toasts(&mut vcx, a).len(), 1, "the same text again");
+    run_in(&mut vcx, a, (0, pane), &notify777("Build", "again"), "four");
+    assert_eq!(toasts(&mut vcx, a).len(), 2, "another text");
+}
+
+/// With the window not in front the system shows it, under the tab's name
+/// when the program gave no title, and a click brings the pane forward.
+/// With the setting off nothing shows.
+#[gpui::test]
+async fn program_notification_reaches_the_system(cx: &mut TestAppContext) {
+    let fx = install(cx, false);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = panes(&mut vcx, handle, 0)[0].0;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.set_tab_names(0, None, Some("Build tab".into()), cx);
+            root.new_tab(window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.deactivate_window();
+    let send = |vcx: &mut VisualTestContext, text: &str| {
+        let line = format!("printf '\\033]9;{text}\\007'; : > \"$HOME/{text}\"\n");
+        handle
+            .update(vcx, |root, _, cx| {
+                let view = root.tabs().panes(0).view(pane).unwrap().clone();
+                view.update(cx, |view, cx| view.send_input(line.as_bytes(), cx))
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !fx.home.join(text).exists() {
+            assert!(std::time::Instant::now() < deadline, "{text} never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The file came after the text; give the reader a moment too.
+        std::thread::sleep(Duration::from_millis(200));
+        vcx.run_until_parked();
+    };
+    send(&mut vcx, "Done");
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].title.as_ref(), "Build tab");
+    assert_eq!(shown[0].body.as_ref(), "Done");
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag: shown[0].tag.clone(),
+        action_id: None,
+    });
+    vcx.run_until_parked();
+    assert_eq!(front(&mut vcx, handle), (0, pane), "the pane came forward");
+    assert_eq!(vcx.update(|_, cx| cx.active_window()), Some(handle.into()));
+
+    vcx.deactivate_window();
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    vcx.update(|_, cx| settings::update(cx, |s| s.prefs.notify_programs = false));
+    send(&mut vcx, "Off");
+    assert_eq!(cx.shown_system_notifications().len(), 1, "setting off");
+}
+
+/// The pane the user is looking at shows nothing: they see the program.
+#[gpui::test]
+async fn program_notification_from_the_watched_pane_is_quiet(cx: &mut TestAppContext) {
+    let _fx = install(cx, false);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = panes(&mut vcx, handle, 0)[0].0;
+    run_in(
+        &mut vcx,
+        handle,
+        (0, pane),
+        &notify777("Build", "done"),
+        "ran",
+    );
+    assert!(toasts(&mut vcx, handle).is_empty());
+    assert_eq!(tab_badges(&mut vcx, handle), vec![None]);
+    assert!(cx.shown_system_notifications().is_empty());
+}

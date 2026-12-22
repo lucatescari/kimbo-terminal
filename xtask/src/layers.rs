@@ -16,7 +16,7 @@ pub fn layer(name: &str) -> Option<u8> {
         "engine" | "host" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
         | "app_icon" | "controls" => 1,
         "settings" | "session" | "claude" | "updater" | "os" | "bell" | "keys" | "notice"
-        | "release_notes" | "cli" => 2,
+        | "release_notes" | "cli" | "system_alert" | "program_notice" => 2,
         "look" | "themes" | "ui" => 3,
         "term_view" | "chrome" | "palette" | "settings_ui" | "toast" | "confirm" | "whats_new"
         | "welcome" | "mascot" | "hud_view" => VIEWS,

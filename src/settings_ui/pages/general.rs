@@ -19,6 +19,7 @@ const SHOW_WELCOME: &str = "Show welcome on startup";
 const PREVIEW_WELCOME: &str = "Preview welcome popup";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
+const NOTIFY_PROGRAMS: &str = "Notifications from programs";
 const OPTION_AS_ALT: &str = "Option key sends Alt";
 const CONFIRM_PASTE: &str = "Ask before pasting several lines";
 const BUTTON_HEIGHT: f32 = 32.0;
@@ -31,6 +32,7 @@ pub(super) struct General {
     show_welcome_focus: FocusHandle,
     bell_visual_focus: FocusHandle,
     bell_sound_focus: FocusHandle,
+    notify_programs_focus: FocusHandle,
     option_as_alt_focus: FocusHandle,
     confirm_paste_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -106,6 +108,7 @@ impl General {
             show_welcome_focus: cx.focus_handle(),
             bell_visual_focus: cx.focus_handle(),
             bell_sound_focus: cx.focus_handle(),
+            notify_programs_focus: cx.focus_handle(),
             option_as_alt_focus: cx.focus_handle(),
             confirm_paste_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -114,6 +117,49 @@ impl General {
 }
 
 impl General {
+    fn bell(&self, current: &Settings) -> Section {
+        Section {
+                label: Some("Bell and notifications".into()),
+                body: None,
+                footer: None,
+                rows: vec![
+                    row(
+                        BELL_VISUAL,
+                        "Briefly flash the pane when a BEL character (0x07) is received.",
+                        setting_switch(
+                            "general-bell-visual",
+                            BELL_VISUAL,
+                            current.prefs.bell_visual,
+                            &self.bell_visual_focus,
+                            |s, on| s.prefs.bell_visual = on,
+                        ),
+                    ),
+                    row(
+                        BELL_SOUND,
+                        "Play a short beep when a BEL character is received.",
+                        setting_switch(
+                            "general-bell-sound",
+                            BELL_SOUND,
+                            current.prefs.bell_sound,
+                            &self.bell_sound_focus,
+                            |s, on| s.prefs.bell_sound = on,
+                        ),
+                    ),
+                    row(
+                        NOTIFY_PROGRAMS,
+                        "When a program in a pane you are not looking at sends one, such as a build that is done.",
+                        setting_switch(
+                            "general-notify-programs",
+                            NOTIFY_PROGRAMS,
+                            current.prefs.notify_programs,
+                            &self.notify_programs_focus,
+                            |s, on| s.prefs.notify_programs = on,
+                        ),
+                    ),
+                ],
+            }
+    }
+
     fn keyboard(&self, current: &Settings) -> Section {
         Section {
             label: Some("Keyboard".into()),
@@ -234,35 +280,7 @@ impl PageBody for General {
                     ),
                 ],
             },
-            Section {
-                label: Some("Bell".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        BELL_VISUAL,
-                        "Briefly flash the pane when a BEL character (0x07) is received.",
-                        setting_switch(
-                            "general-bell-visual",
-                            BELL_VISUAL,
-                            current.prefs.bell_visual,
-                            &self.bell_visual_focus,
-                            |s, on| s.prefs.bell_visual = on,
-                        ),
-                    ),
-                    row(
-                        BELL_SOUND,
-                        "Play a short beep when a BEL character is received.",
-                        setting_switch(
-                            "general-bell-sound",
-                            BELL_SOUND,
-                            current.prefs.bell_sound,
-                            &self.bell_sound_focus,
-                            |s, on| s.prefs.bell_sound = on,
-                        ),
-                    ),
-                ],
-            },
+            self.bell(&current),
             self.keyboard(&current),
         ]
     }
@@ -285,6 +303,7 @@ impl PageBody for General {
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
             (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
             (BELL_SOUND.into(), self.bell_sound_focus.clone()),
+            (NOTIFY_PROGRAMS.into(), self.notify_programs_focus.clone()),
             (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
             (CONFIRM_PASTE.into(), self.confirm_paste_focus.clone()),
         ]

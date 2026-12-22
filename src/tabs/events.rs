@@ -9,6 +9,7 @@ use crate::claude::title::classify_title;
 use crate::engine::{ClipboardKind, EngineEvent};
 use crate::host::Badge;
 use crate::panes::{local_osc7_path, PaneId};
+use crate::program_notice::{self, ProgramNotice};
 use crate::term_view::TerminalEvent;
 use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
 use kimbo_core::workspace::TabId;
@@ -48,6 +49,18 @@ impl Tabs {
             }
             TerminalEvent::Engine(EngineEvent::Bell) => {
                 self.on_bell(id, ix, pane, window_active, cx)
+            }
+            TerminalEvent::Engine(EngineEvent::Notification { title, body }) => {
+                if self.badge_unwatched(ix, pane, window_active, cx) {
+                    let sent = ProgramNotice {
+                        pane,
+                        tab: self.label(ix),
+                        title: title.clone(),
+                        body: body.clone(),
+                    };
+                    // This window is being updated: show it once that is over.
+                    cx.defer(move |cx| program_notice::deliver(cx, sent));
+                }
             }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
             // The host's or the find bar's.
@@ -115,6 +128,20 @@ impl Tabs {
         if sound {
             bell::beep(cx);
         }
+        self.badge_unwatched(ix, pane, window_active, cx);
+    }
+
+    /// Something happened in `pane` of tab `ix`: the tab gets
+    /// [`Badge::Bell`] unless the user is looking at the pane, that is, it
+    /// is the focused one of the tab in front of the key window. Gives
+    /// whether they are not.
+    fn badge_unwatched<H: TabsHost>(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        window_active: bool,
+        cx: &mut Context<H>,
+    ) -> bool {
         let tab = &self.tabs[ix];
         let watched = window_active && ix == self.tabs.active() && tab.panes.active() == pane;
         if !watched {
@@ -126,6 +153,7 @@ impl Tabs {
                 cx.notify();
             }
         }
+        !watched
     }
 
     /// The tab in front loses its [`Badge::Bell`] once the
@@ -168,8 +196,8 @@ impl Tabs {
                     cx.notify();
                 }
             }
-            // `on_bell`.
-            EngineEvent::Bell => {}
+            // `on_terminal_event` took these.
+            EngineEvent::Bell | EngineEvent::Notification { .. } => {}
             EngineEvent::Clipboard { kind, data } => match kind {
                 ClipboardKind::Standard => {
                     let text = String::from_utf8_lossy(data).into_owned();
@@ -181,9 +209,6 @@ impl Tabs {
                     log::debug!("clipboard write to {kind:?} ignored");
                 }
             },
-            EngineEvent::Notification { title, body } => {
-                log::info!("notification from tab {}: {title}: {body}", tab.id.0);
-            }
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {

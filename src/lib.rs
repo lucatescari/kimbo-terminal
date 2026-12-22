@@ -29,6 +29,7 @@ pub mod palette;
 pub mod pane;
 pub mod panes;
 pub mod platform;
+pub mod program_notice;
 pub mod release_notes;
 pub mod self_test;
 pub mod session;
@@ -36,6 +37,7 @@ pub mod settings;
 pub mod settings_apply;
 pub mod settings_ui;
 pub mod startup;
+pub mod system_alert;
 pub mod tabs;
 pub mod telemetry;
 pub mod term_view;
@@ -115,9 +117,9 @@ pub fn init(cx: &mut App) {
         settings_apply::zoom_font(settings_apply::FontZoom::Reset, cx)
     });
     // Who posts system notifications (gpui's platforms that need it;
-    // macOS takes the bundle's). A click on Claude's focuses its pane.
+    // macOS takes the bundle's). A click on one focuses its pane.
     cx.set_app_identity(cli::BUNDLE_ID, APP_NAME);
-    cx.on_system_notification_response(claude::notify::on_system_notification_response);
+    cx.on_system_notification_response(system_alert::on_response);
     // The keymap: the defaults with the user's overrides, then the
     // menu bar built from it.
     init_keymap(cx);
