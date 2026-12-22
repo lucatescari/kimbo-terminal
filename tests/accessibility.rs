@@ -540,6 +540,7 @@ async fn general_page_is_labelled(
         ("Show welcome on startup", "1"),
         ("Flash on bell", "1"),
         ("Play sound on bell", "0"),
+        ("Notifications from programs", "1"),
         ("Option key sends Alt", "0"),
         ("Ask before pasting several lines", "1"),
     ];

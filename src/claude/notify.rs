@@ -14,13 +14,14 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Global, SharedString, SystemNotification, SystemNotificationResponse};
+use gpui::{App, Global};
 use kimbo_core::panes::PaneId;
 
 use super::monitor::ClaudeMonitor;
 use crate::host::{self, Badge, BadgedPane};
 use crate::notice::{self, Toast};
 use crate::settings::model::Tri;
+use crate::system_alert::{self, clean_text};
 
 /// A stop this soon after a permission notification of the same session
 /// is dropped (the user denied, Claude ended the turn).
@@ -28,15 +29,11 @@ pub const COALESCE_MS: u64 = 500;
 /// The router keeps at most this many sessions' last notification.
 pub const MAX_ENTRIES: usize = 500;
 pub const TOAST_DURATION: Duration = Duration::from_secs(15);
-/// A click on the system notification focuses the pane for this long.
-pub const FOCUS_TTL: Duration = Duration::from_secs(30);
 /// At most one system notification and one alert sound per pane and kind
 /// in this long; the badge and the toast still update.
 pub const SYSTEM_ALERT_GAP: Duration = Duration::from_secs(5);
 /// The longest session id an event may carry (Claude's are UUIDs).
 pub const MAX_SESSION_ID: usize = 128;
-/// The most characters of a hook message a toast shows.
-pub const MAX_MESSAGE_CHARS: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotifyKind {
@@ -54,7 +51,7 @@ pub struct NotifyEvent {
     /// The sidecar's clock, ms since the epoch (0 when it sent none).
     pub ts: u64,
     /// The hook's message, cleaned: no control or bidi characters, at
-    /// most [`MAX_MESSAGE_CHARS`] characters.
+    /// most [`system_alert::MAX_TEXT_CHARS`] characters.
     pub message: Option<String>,
 }
 
@@ -80,7 +77,7 @@ pub fn parse_event_line(line: &str) -> Option<NotifyEvent> {
     };
     let message = match obj.get("message") {
         None | Some(serde_json::Value::Null) => None,
-        Some(m) => Some(clean_message(m.as_str()?)),
+        Some(m) => Some(clean_text(m.as_str()?)),
     };
     Some(NotifyEvent {
         session_id: session_id.to_string(),
@@ -97,26 +94,6 @@ fn valid_session_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-/// Drops control, bidi and line-break characters and cuts to
-/// [`MAX_MESSAGE_CHARS`] (an ellipsis marks the cut).
-fn clean_message(message: &str) -> String {
-    let clean: String = message
-        .chars()
-        .filter(|c| {
-            !c.is_control()
-                && !kimbo_core::names::is_bidi_control(*c)
-                && !matches!(c, '\u{2028}' | '\u{2029}')
-        })
-        .collect();
-    let clean = clean.trim();
-    if clean.chars().count() > MAX_MESSAGE_CHARS {
-        let cut: String = clean.chars().take(MAX_MESSAGE_CHARS).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        clean.to_string()
-    }
 }
 
 /// The notification settings, each on only when the user turned it on.
@@ -211,15 +188,6 @@ impl NotifyRouter {
     }
 }
 
-/// Where a click on the last system notification goes, until `until`.
-struct PendingFocus {
-    tag: SharedString,
-    pane: PaneId,
-    until: Instant,
-}
-
-impl Global for PendingFocus {}
-
 /// The alert sound: how often it went out, and whether it is heard.
 #[derive(Default)]
 struct AlertSound {
@@ -252,7 +220,7 @@ fn alert(cx: &mut App) {
 /// the pane when the tab is in front and another pane has the focus; a
 /// toast in its window, whose click focuses the pane; when that window is
 /// not in front, a system notification (a click on it within
-/// [`FOCUS_TTL`] focuses the pane) and, with the sound on, the alert
+/// [`system_alert::FOCUS_TTL`] focuses the pane) and, with the sound on, the alert
 /// sound, at most once per pane and kind every [`SYSTEM_ALERT_GAP`]. An
 /// unknown session paints nothing.
 ///
@@ -311,15 +279,8 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         Some(cwd) => format!("{label} · {cwd}"),
         None => label,
     };
-    let tag: SharedString = format!("claude-{}-{}", pane.0, ev.ts).into();
-    cx.show_system_notification(SystemNotification {
-        tag: tag.clone(),
-        title: title.into(),
-        body: body.into(),
-        actions: vec![],
-    });
-    let until = cx.background_executor().now() + FOCUS_TTL;
-    cx.set_global(PendingFocus { tag, pane, until });
+    let tag = format!("claude-{}-{}", pane.0, ev.ts).into();
+    system_alert::show(cx, pane, tag, title.into(), body);
     if prefs.sound {
         alert(cx);
     }
@@ -330,25 +291,6 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
 struct SystemAlertGate(HashMap<(PaneId, NotifyKind), Instant>);
 
 impl Global for SystemAlertGate {}
-
-/// A click on a system notification: the last one's pane comes forward
-/// when the click is for it and within [`FOCUS_TTL`]. Registered by
-/// [`crate::init`].
-pub fn on_system_notification_response(response: SystemNotificationResponse, cx: &mut App) {
-    let Some(pending) = cx.try_global::<PendingFocus>() else {
-        return;
-    };
-    if pending.tag != response.tag {
-        return;
-    }
-    let (pane, until) = (pending.pane, pending.until);
-    cx.remove_global::<PendingFocus>();
-    if cx.background_executor().now() > until {
-        return;
-    }
-    // The pane may have moved to another window since: found anew.
-    host::focus_pane(cx, pane, true);
-}
 
 #[cfg(test)]
 mod tests {
@@ -428,7 +370,7 @@ mod tests {
         ))
         .unwrap();
         let message = got.message.unwrap();
-        assert_eq!(message.chars().count(), MAX_MESSAGE_CHARS + 1);
+        assert_eq!(message.chars().count(), system_alert::MAX_TEXT_CHARS + 1);
         assert!(message.ends_with('…'));
     }
 
