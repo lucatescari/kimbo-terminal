@@ -6,9 +6,11 @@
 
 pub mod pricing;
 pub mod session;
+pub mod session_id;
 pub mod title;
 
 pub use session::{
     probe_claude_session_for_pid, probe_claude_status_for_pid, probe_claude_tab_states,
     run_shell_with_deadline, ClaudeStatus, PtyClaudeState, AGENTS_PROBE_BUDGET,
 };
+pub use session_id::SessionId;

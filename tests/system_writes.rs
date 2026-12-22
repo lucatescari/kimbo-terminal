@@ -1418,6 +1418,60 @@ mod claude_install {
         assert_eq!(std::fs::metadata(tmp.settings()).unwrap().ino(), ino);
     }
 
+    /// The stand-in helpers inside a copy macOS runs from a random folder.
+    fn translocated(tmp: &Tmp) -> PathBuf {
+        let dir = tmp
+            .0
+            .join("AppTranslocation/1234/d/Kimbo.app/Contents/MacOS");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
+            std::fs::write(dir.join(name), "stand-in, never run").unwrap();
+        }
+        dir
+    }
+
+    /// Hooks into a copy that goes away would run whatever is there later.
+    #[test]
+    fn a_temporary_copy_never_gets_the_hooks() {
+        let tmp = Tmp::new();
+        let (home, data) = (ClaudeHome::new(&tmp.0), DataPaths::for_home(&tmp.0));
+        let image = PathBuf::from("/Volumes/kimbo-no-such-image/Kimbo.app/Contents/MacOS");
+        for helpers in [translocated(&tmp), image] {
+            let inst = ClaudeInstaller::new(home.clone(), &data, &helpers);
+            for refused in [
+                inst.install_hooks().map(|_| ()),
+                inst.install_statusline(false).map(|_| ()),
+                inst.install_statusline(true).map(|_| ()),
+            ] {
+                let why = format!("{:#}", refused.unwrap_err());
+                assert!(why.contains("Applications"), "{why}");
+            }
+            assert!(!tmp.claude().exists(), "something was written");
+        }
+
+        // The installed copy's hooks stay as they are.
+        let installed = tmp.installer();
+        installed.install_hooks().unwrap();
+        installed.install_statusline(false).unwrap();
+        let read = |p: PathBuf| std::fs::read(p).unwrap();
+        let before = [
+            read(installed.notify_wrapper_path()),
+            read(installed.statusline_wrapper_path()),
+            read(tmp.settings()),
+        ];
+        let copy = ClaudeInstaller::new(home, &data, translocated(&tmp));
+        copy.rewrite_wrappers_if_present().unwrap();
+        assert_eq!(copy.hooks_status(), HookStatus::Installed);
+        assert_eq!(
+            before,
+            [
+                read(installed.notify_wrapper_path()),
+                read(installed.statusline_wrapper_path()),
+                read(tmp.settings()),
+            ]
+        );
+    }
+
     #[test]
     fn merge_keeps_other_tools_and_the_mode_and_is_idempotent() {
         let tmp = Tmp::new();
@@ -1869,11 +1923,21 @@ mod claude_install {
     }
 
     async fn app_in(cx: &mut TestAppContext, tmp: Tmp, prefs: impl FnOnce(&mut Settings)) -> App {
+        let sidecars = tmp.sidecars();
+        app_from(cx, tmp, sidecars, prefs).await
+    }
+
+    /// The app with its helpers in `sidecars`.
+    async fn app_from(
+        cx: &mut TestAppContext,
+        tmp: Tmp,
+        sidecars: PathBuf,
+        prefs: impl FnOnce(&mut Settings),
+    ) -> App {
         // Why: the panes' reader threads wake the views from outside the
         // test scheduler.
         cx.executor().allow_parking();
         let h = tmp.0.clone();
-        let sidecars = tmp.sidecars();
         let rows: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>> = Default::default();
         let source = rows.clone();
         cx.update(|cx| {
@@ -2026,6 +2090,24 @@ mod claude_install {
         app.session("6523937f-34ba-4eec-b5f8-000000710006");
         assert_eq!(app.prefs(), (Tri::Off, Tri::On, Tri::On));
         assert!(json(&app.tmp.settings()).pointer("/hooks/Stop").is_some());
+    }
+
+    /// Every session tries again and fails again; the user hears it once.
+    #[gpui::test]
+    async fn a_temporary_copy_says_once_to_move_it(cx: &mut TestAppContext) {
+        let tmp = Tmp::new();
+        let sidecars = translocated(&tmp);
+        let mut app = app_from(cx, tmp, sidecars, |_| {}).await;
+        app.session("6523937f-34ba-4eec-b5f8-000000710008");
+        let first = app.toasts();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0].kind, ToastKind::Info);
+        assert_eq!(first[0].message, "Move Kimbo to Applications");
+        app.session("6523937f-34ba-4eec-b5f8-000000710009");
+        let last = first[0].id.0;
+        assert!(app.toasts().iter().all(|t| t.id.0 <= last), "said again");
+        assert_eq!(app.prefs(), (Tri::Unset, Tri::Unset, Tri::Unset));
+        assert!(!app.tmp.settings().exists());
     }
 
     /// Kimbo 1 was told no (its ui-prefs.json): the first session

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui::{px, size, Bounds, Pixels};
+use kimbo_claude::SessionId;
 
 use super::ansi::MAX_URI_BYTES;
 use super::scrollback_file::SESSIONS_DIR;
@@ -82,13 +83,10 @@ pub const STALE_TMP_AGE: Duration = Duration::from_secs(60 * 60);
 const MAX_SGR_PARAMS: usize = 128;
 /// The longest OSC string read; longer ones are dropped whole.
 const MAX_OSC: usize = MAX_URI_BYTES + 512;
-/// The longest Claude session id put in a resume hint.
-const MAX_RESUME_ID: usize = 64;
-
 /// What a restored pane's engine is fed before its shell starts: the
 /// scrollback (filtered by [`sanitise_replay`], then every style and link
 /// reset), then `separator`, then the resume hint when `resume_uuid` is a
-/// plain id. `None` when there is no scrollback and no hint: a pane that
+/// [`SessionId`]. `None` when there is no scrollback and no hint: a pane that
 /// had nothing gets no separator either.
 pub fn replay_bytes(
     scrollback: Option<Vec<u8>>,
@@ -96,7 +94,7 @@ pub fn replay_bytes(
     resume_uuid: Option<&str>,
 ) -> Option<Vec<u8>> {
     let scrollback = scrollback.filter(|s| !s.is_empty());
-    let hint = resume_uuid.and_then(resume_hint);
+    let hint = resume_uuid.and_then(SessionId::parse).map(resume_hint);
     if scrollback.is_none() && hint.is_none() {
         return None;
     }
@@ -112,16 +110,8 @@ pub fn replay_bytes(
     Some(out)
 }
 
-/// The resume hint line, for an id of `[0-9A-Za-z-]` only.
-fn resume_hint(uuid: &str) -> Option<String> {
-    let ok = !uuid.is_empty()
-        && uuid.len() <= MAX_RESUME_ID
-        && uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    ok.then(|| {
-        format!(
-            "\x1b[38;5;245m   ↳ claude was running here · resume: claude --resume {uuid}\x1b[0m\r\n"
-        )
-    })
+fn resume_hint(id: SessionId) -> String {
+    format!("\x1b[38;5;245m   ↳ claude was running here · resume: claude --resume {id}\x1b[0m\r\n")
 }
 
 enum State {
@@ -404,6 +394,8 @@ mod tests {
         String::from_utf8_lossy(b).into_owned()
     }
 
+    const CLAUDE: &str = "6523937f-34ba-4eec-b5f8-615d4958802f";
+
     #[test]
     fn replay_is_scrollback_then_separator_then_hint() {
         let out = replay_bytes(Some(b"old\r\n".to_vec()), RESTORED_SEPARATOR, None).unwrap();
@@ -411,21 +403,26 @@ mod tests {
             text(&out),
             format!("old\r\n\x1b[0m\x1b]8;;\x1b\\{RESTORED_SEPARATOR}")
         );
-        let hint = replay_bytes(Some(b"x".to_vec()), RESTORED_SEPARATOR, Some("ab-12")).unwrap();
+        let hint = replay_bytes(Some(b"x".to_vec()), RESTORED_SEPARATOR, Some(CLAUDE)).unwrap();
         assert!(text(&hint).ends_with(
-            "\x1b[38;5;245m   ↳ claude was running here · resume: claude --resume ab-12\x1b[0m\r\n"
+            "\x1b[38;5;245m   ↳ claude was running here · resume: claude --resume 6523937f-34ba-4eec-b5f8-615d4958802f\x1b[0m\r\n"
         ));
         assert_eq!(replay_bytes(None, RESTORED_SEPARATOR, None), None);
         assert_eq!(
             replay_bytes(Some(Vec::new()), RESTORED_SEPARATOR, None),
             None
         );
+        assert_eq!(
+            replay_bytes(None, RESTORED_SEPARATOR, Some("--continue")),
+            None,
+            "an option is no session"
+        );
         // A hostile id gives no hint.
         assert_eq!(
             replay_bytes(None, RESTORED_SEPARATOR, Some("x\x1b]52;c;aGk=\x07")),
             None
         );
-        let only_hint = replay_bytes(None, RESTORED_SEPARATOR, Some("u-1")).unwrap();
+        let only_hint = replay_bytes(None, RESTORED_SEPARATOR, Some(CLAUDE)).unwrap();
         assert!(!text(&only_hint).contains("restored from last session"));
     }
 

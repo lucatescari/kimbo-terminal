@@ -30,6 +30,8 @@ pub const PROBE_BUDGET: Duration = Duration::from_millis(500);
 
 use serde::Deserialize;
 
+use crate::session_id::SessionId;
+
 /// What we extract from `~/.claude/sessions/<pid>.json`. Mirrors the live
 /// metadata file Claude Code writes per running process.
 #[derive(Debug, Clone)]
@@ -236,13 +238,13 @@ pub(crate) fn read_status_for_pid(pid: u32) -> Option<ClaudeStatus> {
         // so only a bare UUID may reach the join. A value carrying `..`
         // segments walks back out of that directory and the stats shown for
         // the pane would come from a file anywhere the user can write.
-        .filter(|_| is_uuid_v4_shape(&pid_session.session_id))
-        .map(|cwd| {
+        .zip(SessionId::parse(&pid_session.session_id))
+        .map(|(cwd, id)| {
             let encoded = encode_claude_cwd(cwd);
             let jsonl_path = std::path::PathBuf::from(&home)
                 .join(".claude/projects")
                 .join(&encoded)
-                .join(format!("{}.jsonl", pid_session.session_id));
+                .join(format!("{id}.jsonl"));
             std::fs::read_to_string(&jsonl_path)
                 .map(|body| accumulate_jsonl_stats(&body))
                 .unwrap_or_default()
@@ -448,18 +450,16 @@ pub(crate) fn is_claude_command(args: &str) -> bool {
 
 /// Find a UUID following `--resume` (or `--resume=<uuid>`) anywhere in
 /// the args. Returns `None` if no match or the value isn't a UUID.
-pub(crate) fn extract_resume_uuid(args: &str) -> Option<String> {
+pub(crate) fn extract_resume_uuid(args: &str) -> Option<SessionId> {
     let mut it = args.split_whitespace();
     while let Some(tok) = it.next() {
         if tok == "--resume" {
-            if let Some(next) = it.next() {
-                if is_uuid_v4_shape(next) {
-                    return Some(next.to_string());
-                }
+            if let Some(id) = it.next().and_then(SessionId::parse) {
+                return Some(id);
             }
         } else if let Some(rest) = tok.strip_prefix("--resume=") {
-            if is_uuid_v4_shape(rest) {
-                return Some(rest.to_string());
+            if let Some(id) = SessionId::parse(rest) {
+                return Some(id);
             }
         }
     }
@@ -474,49 +474,25 @@ pub(crate) fn encode_claude_cwd(cwd: &str) -> String {
     cwd.replace('/', "-")
 }
 
-/// Loose UUID shape check (8-4-4-4-12 hex). Accepts both lowercase and
-/// uppercase hex; in practice Claude Code only emits lowercase.
-fn is_uuid_v4_shape(s: &str) -> bool {
-    if s.len() != 36 {
-        return false;
-    }
-    let bytes = s.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        let want_dash = matches!(i, 8 | 13 | 18 | 23);
-        if want_dash {
-            if b != b'-' {
-                return false;
-            }
-        } else if !b.is_ascii_hexdigit() {
-            return false;
-        }
-    }
-    true
-}
-
 /// Scan a directory and return the UUID stem of the most-recently-
 /// modified `<uuid>.jsonl` file. Returns `None` on missing/unreadable
 /// directory, no matching files, or any per-entry IO error.
-fn newest_jsonl_uuid_in_dir(dir: &Path) -> Option<String> {
+fn newest_jsonl_uuid_in_dir(dir: &Path) -> Option<SessionId> {
     let entries = std::fs::read_dir(dir).ok()?;
-    let mut best: Option<(SystemTime, String)> = None;
+    let mut best: Option<(SystemTime, SessionId)> = None;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        let stem = match name_str.strip_suffix(".jsonl") {
-            Some(s) => s,
-            None => continue,
-        };
-        if !is_uuid_v4_shape(stem) {
+        let Some(id) = name_str.strip_suffix(".jsonl").and_then(SessionId::parse) else {
             continue;
-        }
+        };
         let mtime = match entry.metadata().ok().and_then(|m| m.modified().ok()) {
             Some(t) => t,
             None => continue,
         };
         match &best {
             Some((bt, _)) if *bt >= mtime => {}
-            _ => best = Some((mtime, stem.to_string())),
+            _ => best = Some((mtime, id)),
         }
     }
     best.map(|(_, uuid)| uuid)
@@ -529,7 +505,7 @@ fn newest_jsonl_uuid_in_dir(dir: &Path) -> Option<String> {
 ///
 /// Returns `None` on missing `ps`, no claude descendants, budget
 /// exhaustion, or no recoverable UUID. Never panics.
-pub fn probe_claude_session_for_pid(root: u32, cwd: Option<&str>) -> Option<String> {
+pub fn probe_claude_session_for_pid(root: u32, cwd: Option<&str>) -> Option<SessionId> {
     let deadline = Instant::now() + PROBE_BUDGET;
 
     let ps_out = run_with_deadline("ps", &["-axo", "pid=,ppid=,args="], deadline)?;
@@ -818,7 +794,9 @@ junk junk
     #[test]
     fn extract_resume_uuid_handles_separated_form() {
         assert_eq!(
-            extract_resume_uuid("claude --resume 5a7f9805-2543-4dd9-94ce-9563047d2c26").as_deref(),
+            extract_resume_uuid("claude --resume 5a7f9805-2543-4dd9-94ce-9563047d2c26")
+                .as_ref()
+                .map(SessionId::as_str),
             Some("5a7f9805-2543-4dd9-94ce-9563047d2c26")
         );
     }
@@ -826,7 +804,9 @@ junk junk
     #[test]
     fn extract_resume_uuid_handles_equals_form() {
         assert_eq!(
-            extract_resume_uuid("claude --resume=5a7f9805-2543-4dd9-94ce-9563047d2c26").as_deref(),
+            extract_resume_uuid("claude --resume=5a7f9805-2543-4dd9-94ce-9563047d2c26")
+                .as_ref()
+                .map(SessionId::as_str),
             Some("5a7f9805-2543-4dd9-94ce-9563047d2c26")
         );
     }
@@ -850,7 +830,8 @@ junk junk
             extract_resume_uuid(
                 "claude --resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --other bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
             )
-            .as_deref(),
+            .as_ref()
+            .map(SessionId::as_str),
             Some("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
         );
     }
@@ -923,19 +904,7 @@ junk junk
         std::fs::write(dir.join(format!("{}.jsonl", new_uuid)), "new").unwrap();
         let got = newest_jsonl_uuid_in_dir(&dir);
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(got.as_deref(), Some(new_uuid));
-    }
-
-    #[test]
-    fn is_uuid_v4_shape_accepts_canonical_form() {
-        assert!(is_uuid_v4_shape("d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2d"));
-    }
-
-    #[test]
-    fn is_uuid_v4_shape_rejects_wrong_length_or_dashes() {
-        assert!(!is_uuid_v4_shape("d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2"));
-        assert!(!is_uuid_v4_shape("d2c1d5a4_7f3a_4b8b_9bb3_1e5c6f9a3b2d"));
-        assert!(!is_uuid_v4_shape("zzzzzzzz-7f3a-4b8b-9bb3-1e5c6f9a3b2d"));
+        assert_eq!(got.as_ref().map(SessionId::as_str), Some(new_uuid));
     }
 
     #[test]
