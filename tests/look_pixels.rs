@@ -1025,6 +1025,84 @@ fn title_text_is_geist_semibold() {
     }
 }
 
+/// Names of many widths, each ending in a tall letter, at 1x and 2x in a
+/// window with room to spare: the title's last ink is that letter, as tall
+/// as the `k` of `kimbo`, not the low dots of an ellipsis.
+///
+/// `KIMBO_SHOTS=<dir>` saves the title bar with the first name at 2x.
+fn title_is_whole_when_there_is_room() {
+    const NAMES: [&str; 12] = [
+        "kimbo-terminal",
+        "backend",
+        "kernel",
+        "my-website-tool",
+        "rival",
+        "api-gateway-old",
+        "frontend",
+        "docs-journal",
+        "unit-test",
+        "playground",
+        "notebook",
+        "a-much-longer-folder-name-to-build",
+    ];
+    let theme = builtin("kimbo-dark").expect("built in");
+    let chrome = composite(theme.tokens.chrome, CLEAR);
+    let mut cx = app_in(&theme, "title-whole", SCRIPT, "ready");
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, BOARD);
+    let view = view(&mut cx, window);
+    let mut cut = Vec::new();
+    for name in NAMES {
+        let title = format!("\\033]0;{name}\\007\n");
+        cx.update(|cx| view.read(cx).pane().write(title.as_bytes()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while cx.update(|cx| window.read(cx).expect("open").tabs().label(0)) != name {
+            assert!(std::time::Instant::now() < deadline, "never named {name}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        for scale in [1.0, 2.0] {
+            cx.simulate_window_scale_factor_change(window.into(), scale);
+            cx.run_until_parked();
+            let image = capture(&mut cx, window);
+            if let Some(dir) = std::env::var_os("KIMBO_SHOTS") {
+                if name == NAMES[0] && scale == 2.0 {
+                    let height = (TITLE_BAR_HEIGHT * scale) as u32;
+                    image::imageops::crop_imm(&image, 0, 0, image.width(), height)
+                        .to_image()
+                        .save(std::path::Path::new(&dir).join("title.png"))
+                        .expect("shot saved");
+                }
+            }
+            let is_ink = |x: u32, y: u32| {
+                let p = image.get_pixel(x, y).0;
+                (0..3).any(|i| p[i].abs_diff(chrome[i]) > 40)
+            };
+            let device = |v: f32| (v * scale) as u32;
+            let rows = device(TITLE_TOP)..device(TITLE_TOP + 18.0);
+            let last = (device(TITLE_INSET)..device(BOARD_WIDTH - TITLE_INSET))
+                .rev()
+                .find(|&x| rows.clone().any(|y| is_ink(x, y)))
+                .expect("the title has ink");
+            // The last letter: its ink over the 3 px up to the last column.
+            let top = rows
+                .clone()
+                .find(|&y| (last - device(3.0)..=last).any(|x| is_ink(x, y)))
+                .expect("ink");
+            let bottom = rows
+                .rev()
+                .find(|&y| (last - device(3.0)..=last).any(|x| is_ink(x, y)))
+                .expect("ink");
+            let tall = (bottom - top + 1) as f32 / scale;
+            if tall < 7.0 {
+                cut.push(format!("{name} at {scale}x ends {tall} px tall"));
+            }
+        }
+    }
+    assert!(cut.is_empty(), "titles cut with room to spare: {cut:#?}");
+}
+
 /// Two tabs; the hidden one rings the bell. Its label keeps its name (no
 /// `•` in the text) and a 6 px disc in `fg` is drawn after the label.
 fn activity_dot_replaces_bell_mark() {
@@ -1798,7 +1876,11 @@ fn pane_divider_takes_accent_on_hover_and_drag() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 24] = [
+    let tests: [(&str, fn()); 25] = [
+        (
+            "title_is_whole_when_there_is_room",
+            title_is_whole_when_there_is_room,
+        ),
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_draws_no_ligatures_when_off",

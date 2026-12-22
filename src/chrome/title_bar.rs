@@ -378,6 +378,7 @@ impl TitleBar {
         let app_width = text::shaped_width(window, TITLE_APP, GEIST, 13.0, FontWeight::SEMIBOLD);
         let slash_width = text::shaped_width(window, "/", GEIST, 13.0, FontWeight::NORMAL);
         let name_width = text::shaped_width(window, &self.title, GEIST, 13.0, FontWeight::NORMAL);
+        let name_width = text::whole_width(window, name_width);
         div()
             .id("title")
             .debug_selector(|| "title".into())

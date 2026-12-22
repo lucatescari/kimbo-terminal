@@ -93,6 +93,14 @@ pub fn shaped_width(
         .width
 }
 
+/// `width` rounded up to a whole device pixel, for a box whose text may be
+/// cut with an ellipsis. gpui rounds a box to the nearest device pixel, so
+/// a box at the shaped width can end up narrower than its text and cut it.
+pub fn whole_width(window: &Window, width: Pixels) -> Pixels {
+    let scale = window.scale_factor();
+    px((f32::from(width) * scale).ceil() / scale)
+}
+
 /// `text` (a text element) in a box exactly `width` wide.
 ///
 /// gpui's text element rounds its own width up to a whole pixel, so a row
