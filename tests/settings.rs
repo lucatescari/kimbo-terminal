@@ -3376,17 +3376,18 @@ async fn refresh_shows_states(cx: &mut TestAppContext) {
 
 // Prompt jumps follow the Kimbo page's shell integration.
 
-/// Five prompt marks (OSC 133;A) each followed by 40 lines.
+/// Five prompt marks (OSC 133;A) each followed by 40 lines, then `end`.
 fn prompt_blocks_command() -> Vec<String> {
     let blocks: String = (0..5)
         .map(|i| format!("\\033]133;A\\007$ cmd{i}\\r\\n{}", "x\\r\\n".repeat(40)))
         .collect();
-    vec!["/bin/sh".into(), "-c".into(), PRINTF_SCRIPT.into(), blocks]
+    let output = format!("{blocks}end");
+    vec!["/bin/sh".into(), "-c".into(), PRINTF_SCRIPT.into(), output]
 }
 
 fn wait_blocks(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
-    wait_shown(vcx, view, "the last block", |r| {
-        r.iter().filter(|r| *r == "x").count() >= 20
+    wait_shown(vcx, view, "the end of the last block", |r| {
+        r.last().is_some_and(|r| r == "end")
     });
 }
 
