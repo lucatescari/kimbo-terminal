@@ -84,7 +84,7 @@ pub type OnDone = Box<dyn FnOnce(&LinkAction, &mut App)>;
 fn record(action: LinkAction, done: OnDone, cx: &mut App) {
     done(&action, cx);
     match &action {
-        LinkAction::Refused(why) => log::warn!("link refused: {why}"),
+        LinkAction::Refused(why) => log::debug!("link refused: {why}"),
         other => log::info!("link: {other:?}"),
     }
     cx.set_global(LastLinkAction(Some(action)));

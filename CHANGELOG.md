@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Kimbo keeps its own warnings and errors in `kimbo.log`, next to its settings, to help with bug reports. The file stays on your Mac, holds nothing from your terminals and takes 2 MB at most. Kimbo also tells you when it cannot save your tabs.
+
 ### Fixed
 
 - ⌘-clicking a file in the terminal never starts a program. Apps and scripts that would run are shown in Finder instead, also when they hide behind the name of a document. A link Kimbo refuses to open now says so.

@@ -20,6 +20,7 @@ pub mod images;
 pub mod keys;
 pub mod links;
 pub mod log_err;
+mod log_file;
 pub mod look;
 pub mod mascot;
 mod menus;
@@ -288,6 +289,9 @@ pub(crate) fn start_claude(cx: &mut App) {
 /// The look and tabs come from Kimbo's data folder, through
 /// [`data::DataPaths`].
 pub fn run() {
+    if let Some(data) = data::DataPaths::from_env() {
+        log_file::install(data);
+    }
     let build = version::current();
     log::info!(
         "{} {} ({})",
