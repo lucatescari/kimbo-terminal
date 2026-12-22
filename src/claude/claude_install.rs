@@ -54,9 +54,8 @@ use gpui::{App, AsyncApp, Global};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::claude::helper_location;
 use crate::claude::monitor::{ClaudeMonitor, MonitorEvent};
-use crate::claude::ClaudeHome;
+use crate::claude::{helper_location, hook_command, ClaudeHome};
 use crate::data::DataPaths;
 use crate::notice::{self, Toast};
 use crate::settings::{self, model::Tri};
@@ -97,18 +96,6 @@ fn parse_settings(current: Option<&str>) -> Result<Value, String> {
     Ok(v)
 }
 
-fn entry_points_to(entry: &Value, wrapper_path: &str) -> bool {
-    entry
-        .get("hooks")
-        .and_then(|h| h.as_array())
-        .map(|inner| {
-            inner
-                .iter()
-                .any(|h| h.get("command").and_then(|c| c.as_str()) == Some(wrapper_path))
-        })
-        .unwrap_or(false)
-}
-
 /// Adds a hook entry running `wrapper_path` to `hooks.Stop` and
 /// `hooks.Notification`. Idempotent: an entry already pointing
 /// at the path is not added again. Other entries, other events and other
@@ -132,12 +119,15 @@ pub fn install_hooks_into_settings(
         let arr = arr
             .as_array_mut()
             .ok_or_else(|| format!("settings.json `hooks.{event}` is not an array"))?;
-        if arr.iter().any(|entry| entry_points_to(entry, wrapper_path)) {
+        if arr
+            .iter()
+            .any(|entry| hook_command::entry_runs(entry, wrapper_path))
+        {
             continue;
         }
         arr.push(serde_json::json!({
             "hooks": [
-                { "type": "command", "command": wrapper_path }
+                { "type": "command", "command": hook_command::command(wrapper_path) }
             ]
         }));
     }
@@ -155,7 +145,7 @@ pub fn uninstall_hooks_from_settings(
     if let Some(hooks) = map.get_mut("hooks").and_then(Value::as_object_mut) {
         for &event in HOOK_EVENTS {
             if let Some(arr) = hooks.get_mut(event).and_then(|a| a.as_array_mut()) {
-                arr.retain(|entry| !entry_points_to(entry, wrapper_path));
+                arr.retain(|entry| !hook_command::entry_runs(entry, wrapper_path));
                 if arr.is_empty() {
                     hooks.remove(event);
                 }
@@ -194,7 +184,10 @@ pub fn compute_status(current: Option<&str>, wrapper_path: &str) -> HookStatus {
         .filter(|event| {
             !v.pointer(&format!("/hooks/{event}"))
                 .and_then(|a| a.as_array())
-                .is_some_and(|arr| arr.iter().any(|e| entry_points_to(e, wrapper_path)))
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .any(|e| hook_command::entry_runs(e, wrapper_path))
+                })
         })
         .map(|e| e.to_string())
         .collect();
@@ -265,7 +258,7 @@ pub fn decide_statusline_action(
     match v.get("statusLine") {
         None | Some(Value::Null) => StatusLineAction::InstallSilently,
         Some(line) => match line.get("command").and_then(Value::as_str) {
-            Some(c) if c == our_wrapper => StatusLineAction::AlreadyOurs,
+            Some(c) if hook_command::runs(c, our_wrapper) => StatusLineAction::AlreadyOurs,
             Some(c) => StatusLineAction::AskFirst(c.to_string()),
             // Any other statusLine is the user's too: never replaced
             // without a backup (Kimbo 1 replaced it).
@@ -299,7 +292,7 @@ pub fn install_statusline_into_settings(
     let mut v = parse_settings(current)?;
     v.as_object_mut().expect("checked object").insert(
         "statusLine".to_string(),
-        serde_json::json!({ "type": "command", "command": wrapper_path }),
+        serde_json::json!({ "type": "command", "command": hook_command::command(wrapper_path) }),
     );
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
