@@ -220,6 +220,7 @@ impl KimboVtEngine {
                     continue;
                 }
                 Event::Notification { title, body } => EngineEvent::Notification { title, body },
+                Event::ProgramStatus(report) => EngineEvent::ProgramStatus(report),
                 Event::ColorsChanged => EngineEvent::ColorsChanged,
                 Event::RenderHold(on) => EngineEvent::RenderHold(on),
                 Event::InlineImage(img) => {

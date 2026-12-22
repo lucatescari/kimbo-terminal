@@ -11,6 +11,7 @@ pub mod names;
 pub mod opening;
 pub mod overlays;
 pub mod panes;
+pub mod program_status;
 pub mod session;
 pub mod session_record;
 pub mod settings;

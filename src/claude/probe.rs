@@ -163,6 +163,49 @@ pub fn read_descendant_table(roots: &[u32]) -> ProcessTable {
     )
 }
 
+/// Whether a program runs in the foreground of the terminal whose shell is
+/// `shell`: the terminal's foreground group is not the shell's own, or a
+/// child shares the shell's group (a pane opened on a command, whose shell
+/// has no job control yet). Helpers a shell keeps running have groups of
+/// their own and do not count. Blocking syscalls: call it off the UI
+/// thread.
+#[cfg(target_os = "macos")]
+pub fn program_running(shell: u32) -> bool {
+    let Some(info) = bsd_info(shell) else {
+        return false;
+    };
+    info.e_tpgid != info.pbi_pgid
+        || child_pids(shell)
+            .into_iter()
+            .filter_map(bsd_info)
+            .any(|child| child.pbi_pgid == info.pbi_pgid)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn program_running(shell: u32) -> bool {
+    !read_descendant_table(&[shell]).0.is_empty()
+}
+
+/// `None` when the process is gone.
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    // SAFETY: `info` holds `size` bytes, the most the kernel writes.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    // SAFETY: the kernel filled all of it, and it started zeroed.
+    (got == size).then(|| unsafe { info.assume_init() })
+}
+
 /// `pid`'s direct children in pid order; empty when it has none or is
 /// gone.
 #[cfg(target_os = "macos")]

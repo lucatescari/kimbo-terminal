@@ -2,9 +2,9 @@
 
 use super::Tabs;
 use crate::chrome::tab_info::{tab_dot, PaneInfo, TabDot, TabInfo};
-use crate::claude::monitor::ClaudeMonitor;
 use crate::host::Badge;
 use crate::panes::PaneId;
+use crate::program_status;
 use gpui::App;
 
 /// A dot tooltip's reason is cut to this many characters.
@@ -96,13 +96,13 @@ impl Tabs {
         self.tabs.get(ix)?.badge
     }
 
-    /// The dot tab `ix` shows: its panes' Claude activity (the monitor)
-    /// and its badge, by [`tab_dot`].
+    /// The dot tab `ix` shows: what its panes' programs do
+    /// ([`program_status::activity_of_tab`]) and its badge, by [`tab_dot`].
     pub fn dot(&self, ix: usize, cx: &App) -> TabDot {
         let Some(tab) = self.tabs.get(ix) else {
             return TabDot::None;
         };
-        let activity = ClaudeMonitor::global(cx).tab_activity_for(&tab.panes.ids());
+        let activity = program_status::activity_of_tab(cx, &tab.panes.ids());
         tab_dot(&activity, tab.badge)
     }
 
@@ -124,9 +124,7 @@ impl Tabs {
     /// [`DOT_REASON_MAX`] characters; `None` without a reason.
     pub fn dot_tooltip(&self, ix: usize, cx: &App) -> Option<String> {
         let tab = self.tabs.get(ix)?;
-        let reason = ClaudeMonitor::global(cx)
-            .tab_activity_for(&tab.panes.ids())
-            .reason?;
+        let reason = program_status::activity_of_tab(cx, &tab.panes.ids()).reason?;
         let reason: String = reason.chars().take(DOT_REASON_MAX).collect();
         Some(format!("{} ({reason})", self.label(ix)))
     }

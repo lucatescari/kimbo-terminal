@@ -6,7 +6,7 @@
 //! primary and alternate, and one is active at a time.
 
 use crate::event::Event;
-use crate::osc::{ProgressReport, ProgressState, Redraw};
+use crate::osc::{ProgressReport, ProgressState, Redraw, StatusReport};
 use crate::storage::cell::{SemanticContent, Style};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::page_list::PageList;
@@ -460,6 +460,9 @@ impl Core {
         self.events.push(Event::Progress(ProgressReport {
             state: ProgressState::Remove,
             progress: None,
+        }));
+        self.events.push(Event::ProgramStatus(StatusReport::Clear {
+            id: String::new(),
         }));
         self.region = Region::full(self.cols(), self.rows());
         self.reset_cursor_style();

@@ -93,6 +93,7 @@ impl TerminalView {
                     | EngineEvent::Cwd(_)
                     | EngineEvent::Bell
                     | EngineEvent::Clipboard { .. }
+                    | EngineEvent::ProgramStatus(_)
                     | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
                 }
             }

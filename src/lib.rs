@@ -31,6 +31,7 @@ pub mod pane;
 pub mod panes;
 pub mod platform;
 pub mod program_notice;
+pub mod program_status;
 pub mod release_notes;
 pub mod self_test;
 pub mod session;

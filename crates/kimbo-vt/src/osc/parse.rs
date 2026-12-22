@@ -3,8 +3,8 @@
 //! The command parsers: what each OSC number's payload means. One function
 //! per Ghostty parser file. Commands Ghostty parses but whose effects live
 //! outside a terminal engine, or in later stages (kitty text sizing, drag
-//! and drop, desktop notifications and clipboard; program status;
-//! hierarchical context), parse to `None` here.
+//! and drop, desktop notifications and clipboard; hierarchical
+//! context), parse to `None` here.
 
 use super::{
     image_key, parse_int, Command, ImagePart, KittyColorKey, KittyColorRequest, Parser,
@@ -32,6 +32,10 @@ pub(super) fn command(p: &Parser, term: Terminator) -> Option<Command<'_>> {
         b"133" if captured => semantic_prompt(p.trailing()),
         b"777" if captured => rxvt_extension(p),
         b"1337" if captured => iterm2(p),
+        b"7501" if captured => match p.trailing() {
+            b"?" => Some(Command::ProgramStatusQuery(term)),
+            report => super::status::parse(report).map(Command::ProgramStatus),
+        },
         // Parsed by Ghostty, no effect here (see the module docs), and the
         // prefixes that only lead to longer numbers.
         _ => None,

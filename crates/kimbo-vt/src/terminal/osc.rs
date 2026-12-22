@@ -26,7 +26,7 @@
 use crate::event::{ClipboardTarget, Event, InlineImage, MouseShape, PromptEvent, PromptStart};
 use crate::osc::{
     decode_base64, Command, ImagePart, KittyColorKey, KittyColorRequest, KittySpecial,
-    PromptOption, SemanticAction, SemanticPrompt, Terminator, MAX_BUF, MAX_IMAGE_OSC,
+    PromptOption, SemanticAction, SemanticPrompt, Terminator, MAX_BUF, MAX_IMAGE_OSC, QUERY_REPLY,
 };
 use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
@@ -242,6 +242,8 @@ impl Core {
                 });
             }
             Command::ConEmuProgressReport(report) => self.events.push(Event::Progress(report)),
+            Command::ProgramStatus(report) => self.events.push(Event::ProgramStatus(report)),
+            Command::ProgramStatusQuery(terminator) => self.answer_status_query(terminator),
             Command::MouseShape(name) => {
                 let shape = if name.is_empty() {
                     Some(MouseShape::Text)
@@ -269,6 +271,14 @@ impl Core {
                 too_large,
             } => self.inline_image(part, args, data, too_large),
         }
+    }
+
+    /// Answered here, so the reply keeps its place before that of a device
+    /// attributes query sent right after, which is how programs tell.
+    fn answer_status_query(&mut self, terminator: Terminator) {
+        self.pty_out.extend_from_slice(b"\x1b]");
+        self.pty_out.extend_from_slice(QUERY_REPLY.as_bytes());
+        self.pty_out.extend_from_slice(terminator.as_bytes());
     }
 
     /// OSC 1337 inline images: a `File` is raised at once; a multipart
@@ -672,7 +682,7 @@ fn terminator_byte(t: crate::osc::Terminator) -> u8 {
 #[cfg(test)]
 mod tests {
     use crate::event::{ClipboardTarget, Event, InlineImage};
-    use crate::osc::MAX_IMAGE_OSC;
+    use crate::osc::{StatusReport, MAX_IMAGE_OSC};
     use crate::terminal::{Config, Terminal};
 
     fn term(cols: u16, rows: u16) -> Terminal {
@@ -954,6 +964,39 @@ mod tests {
         t.feed(b"\x1b[2K");
         assert_eq!(cleared(&mut t), [] as [u64; 0]);
         assert!(t.core.image_spans.is_empty(), "both rows left the history");
+    }
+
+    #[test]
+    fn the_status_query_is_answered_in_order() {
+        let mut t = Terminal::new(20, 5, Config::default());
+        t.feed(b"\x1b]7501;?\x07\x1b[c");
+        let reply = String::from_utf8(t.take_pty_output()).unwrap();
+        let (status, attributes) = reply.split_once('\x07').unwrap();
+        assert_eq!(
+            status,
+            "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+        );
+        assert!(attributes.starts_with("\x1b[?"), "{attributes:?}");
+    }
+
+    #[test]
+    fn a_status_report_is_an_event_and_sends_nothing_back() {
+        let mut t = Terminal::new(20, 5, Config::default());
+        t.feed(b"\x1b]7501;state=working:id=a\x1b\\\x1b]7501;state=nonsense\x07\x1bc");
+        let reports: Vec<StatusReport> = t
+            .drain_events()
+            .filter_map(|e| match e {
+                Event::ProgramStatus(report) => Some(report),
+                _ => None,
+            })
+            .collect();
+        let [StatusReport::Set { id, status }, StatusReport::Clear { id: all }] = &reports[..]
+        else {
+            panic!("{reports:?}");
+        };
+        assert_eq!((id.as_str(), all.as_str()), ("a", ""));
+        assert_eq!(status.state, crate::osc::ProgramState::Working);
+        assert!(t.take_pty_output().is_empty());
     }
 
     #[test]
