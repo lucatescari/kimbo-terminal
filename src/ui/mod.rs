@@ -26,6 +26,7 @@ pub mod card;
 mod chips;
 pub mod cursor;
 pub mod field;
+pub mod find_bar;
 pub mod motion;
 pub mod number;
 pub mod overlay;

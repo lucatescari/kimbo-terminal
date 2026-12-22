@@ -1,6 +1,8 @@
 //! Cleaning names and titles that came from a program or the user before
 //! Kimbo shows them.
 
+use std::path::Path;
+
 /// The longest tab name, in characters.
 pub const TITLE_MAX_CHARS: usize = 64;
 
@@ -29,6 +31,18 @@ pub fn clean_title(raw: &str) -> Option<String> {
     let cut: String = kept.trim().chars().take(TITLE_MAX_CHARS).collect();
     let cut = cut.trim_end();
     (!cut.is_empty()).then(|| cut.to_string())
+}
+
+/// `path` with `home` written as `~`; only a whole leading component
+/// counts (`/Users/ab` is not under `/Users/a`).
+pub fn tilde(path: &Path, home: Option<&Path>) -> String {
+    if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        if rest.as_os_str().is_empty() {
+            return "~".to_string();
+        }
+        return format!("~/{}", rest.display());
+    }
+    path.display().to_string()
 }
 
 #[cfg(test)]

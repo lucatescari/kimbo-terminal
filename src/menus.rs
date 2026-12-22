@@ -3,7 +3,7 @@
 
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
-use crate::term_view::find_bar::{FindNext, FindPrev};
+use crate::ui::find_bar::{FindNext, FindPrev};
 use crate::{
     About, BringAllToFront, CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Copy,
     Find, GoToWaitingAgent, Hide, HideOthers, MinimizeWindow, NewTab, NewWindow, NextTab,

@@ -151,7 +151,8 @@ pub(crate) fn init_keymap(cx: &mut App) {
             views: &[
                 ui::field::key_bindings,
                 palette::key_bindings,
-                term_view::find_bar::key_bindings,
+                ui::find_bar::key_bindings,
+                term_view::key_bindings,
                 chrome::tab_rename::key_bindings,
                 ui::key_bindings,
                 settings_ui::key_bindings,

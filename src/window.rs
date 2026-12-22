@@ -54,9 +54,9 @@ use crate::session::SessionWriter;
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::SettingsPage;
 use crate::tabs::{PaneInfo, Tabs};
-use crate::term_view::find_bar::FindBar;
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{Toast, ToastId, ToastQueue, ToastState};
+use crate::ui::find_bar::FindBar;
 use crate::whats_new::notes::Entry;
 use crate::whats_new::view::ImageLoader;
 use kimbo_core::settings::ClaudeResume;
@@ -609,15 +609,9 @@ impl KimboWindow {
             self.close_find(window, cx);
             return;
         };
-        let same = bar
-            .read(cx)
-            .target()
-            .and_then(|t| t.upgrade())
-            .is_some_and(|t| t == view);
+        let same = bar.read(cx).target() == Some(view.entity_id());
         if !same {
-            bar.update(cx, |bar, cx| {
-                bar.set_target(Some(view.downgrade()), window, cx)
-            });
+            bar.update(cx, |bar, cx| bar.set_target(&view, cx));
             cx.notify();
         }
     }
