@@ -20,6 +20,12 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.2.2
+Kimbo: I tidied up behind the scenes.
+
+- New tabs and splits always open in the folder your shell is really in. Text in the terminal can no longer choose it.
+- Closing a busy pane now cleans up after itself completely.
+
 ## 2.2.1
 Kimbo: You decide how your sessions come back!
 
