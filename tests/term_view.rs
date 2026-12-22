@@ -1139,6 +1139,87 @@ fn wait_for_text(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, needl
     }
 }
 
+/// Runs `argv`, an interactive shell with the prompt `kimbo$ `, sources
+/// Kimbo's `script` in it and runs two commands. Returns the text of the
+/// rows the engine names as prompt starts.
+async fn prompts_with_init(cx: &mut TestAppContext, argv: &[&str], script: &str) -> Vec<String> {
+    cx.executor().allow_parking();
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-test-term-view-{script}-{}",
+        std::process::id()
+    ));
+    std::fs::remove_dir_all(&home).ok();
+    let data = kimbo::data::DataPaths::for_home(&home);
+    let dir = kimbo::settings::shell::write_scripts(&data).expect("scripts written");
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.cols = 80;
+    launch.pane.rows = ROWS;
+    launch
+        .pane
+        .env
+        .push(("ZDOTDIR".into(), home.display().to_string()));
+    launch.pane.command = Some(argv.iter().map(|a| (*a).to_string()).collect());
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo::init(cx);
+        cx.set_global(launch);
+        cx.set_global(TempHome(home));
+    });
+    let (_handle, mut vcx, view) = open(cx).await;
+    let load = format!(
+        "PS1='kimbo$ '; source '{}'; echo LOADED_$((6*7))\r",
+        dir.join(script).display()
+    );
+    for (input, output) in [
+        (load.as_str(), "LOADED_42"),
+        ("echo one_$((1+1))\r", "one_2"),
+        ("printf two_$((2+2))\r", "two_4"),
+        ("echo three_$((3+3))\r", "three_6"),
+    ] {
+        vcx.update(|_, cx| view.update(cx, |v, cx| v.send_input(input.as_bytes(), cx)));
+        wait_for_text(&mut vcx, &view, output);
+    }
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(&mut vcx);
+        let prompts: Vec<String> = vcx.update(|_, cx| {
+            let engine = view.read(cx).pane().engine();
+            engine
+                .prompt_starts()
+                .into_iter()
+                .map(|y| kimbo::engine::conformance::row_text(&**engine, y).unwrap_or_default())
+                .map(|row| row.trim_end().to_string())
+                .collect()
+        });
+        // The fourth prompt waits for a command.
+        if prompts.len() >= 4 || Instant::now() > deadline {
+            return prompts;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const PROMPT_ROWS: [&str; 4] = [
+    "kimbo$ echo one_$((1+1))",
+    "kimbo$ printf two_$((2+2))",
+    "kimbo$ echo three_$((3+3))",
+    "kimbo$",
+];
+
+/// The rows prompt jumps go to are there with Kimbo's own zsh script.
+#[gpui::test]
+async fn zsh_with_kimbo_init_marks_its_prompts(cx: &mut TestAppContext) {
+    let prompts = prompts_with_init(cx, &["/bin/zsh", "-f", "-i"], "kimbo-init.zsh").await;
+    assert_eq!(prompts, PROMPT_ROWS);
+}
+
+#[gpui::test]
+async fn bash_with_kimbo_init_marks_its_prompts(cx: &mut TestAppContext) {
+    let argv = ["/bin/bash", "--norc", "--noprofile", "-i"];
+    let prompts = prompts_with_init(cx, &argv, "kimbo-init.bash").await;
+    assert_eq!(prompts, PROMPT_ROWS);
+}
+
 /// Runs interactive zsh with `kimbo-init.zsh` (written by the settings'
 /// own script writer into a temp data folder) and runs `false` in it after loading;
 /// returns the command events the view raised for its tab.

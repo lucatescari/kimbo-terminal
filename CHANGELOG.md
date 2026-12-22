@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Jumping between prompts with ⌘⇧↑ and ⌘⇧↓ works in zsh and bash with Kimbo's own shell integration. Kimbo updates the scripts it installed by itself; open a new tab to use them.
 - Programs now know that Kimbo shows 16 million colours, so tools such as Neovim, bat and delta use their full colours without any setup. They can also read Kimbo's version.
 - A program that asked to show an image from a special file, such as a named pipe, could freeze the window. Kimbo now refuses such files at once.
 - Each pane is on its own: a shell no longer holds the terminals of other panes open, and programs end as they should when the program they write to is gone.

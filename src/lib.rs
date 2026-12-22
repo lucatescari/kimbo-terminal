@@ -297,6 +297,14 @@ pub fn run() {
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
+        if let Some(data) = settings::data(cx).cloned() {
+            cx.background_executor()
+                .spawn(async move {
+                    use log_err::ResultExt as _;
+                    settings::shell::refresh_installed(&data).log_err();
+                })
+                .detach();
+        }
         start_claude(cx);
         // Claude's hook events on the notify socket.
         claude::notify_socket::start(cx);
