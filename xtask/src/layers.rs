@@ -50,7 +50,7 @@ pub fn imports(source: &str) -> BTreeSet<String> {
     out
 }
 
-fn without_comments(source: &str) -> String {
+pub fn without_comments(source: &str) -> String {
     source
         .lines()
         .filter(|l| !l.trim_start().starts_with("//"))
@@ -59,7 +59,7 @@ fn without_comments(source: &str) -> String {
 }
 
 /// `source` without the `#[cfg(test)] mod name { ... }` blocks.
-fn without_tests(source: &str) -> String {
+pub fn without_tests(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut rest = source;
     while let Some(at) = rest.find("#[cfg(test)]") {
@@ -101,7 +101,7 @@ fn without_tests(source: &str) -> String {
 
 /// A source file compiled only for unit tests (`mod x_tests;` under
 /// `#[cfg(test)]`).
-fn is_test_file(rel: &str) -> bool {
+pub fn is_test_file(rel: &str) -> bool {
     rel.ends_with("_tests.rs") || rel.ends_with("/tests.rs")
 }
 

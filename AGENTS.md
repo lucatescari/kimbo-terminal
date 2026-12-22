@@ -96,6 +96,42 @@ Decisions that need no window (what closing asks, which dialog may open,
 which tab comes to front) live in `crates/kimbo-core`, which does not know
 gpui, with plain unit tests. The shell carries them out.
 
+`cargo xtask structure` (also in `verify` and the stop hook) keeps the rest
+in shape:
+
+- no crate in `crates/` depends on gpui, and each one builds only on the
+  crates its line in `xtask/src/structure.rs` allows;
+- a source file has at most 700 lines of code, tests and comments not
+  counted. The few longer ones are listed with a limit they may not
+  outgrow: put the new part in a module of its own;
+- the kit, the views and the shell write no colour as numbers (tokens from
+  `src/look/`, fixed macOS colours in `look::system`) and touch no files,
+  programs or network. A service does that work and tells them the result.
+
+Raising a limit or adding an exception to get past a check is the owner's
+decision, like the lint configs.
+
+## Adding a feature
+
+Decide where each part goes before writing it, from the bottom up:
+
+1. **Bytes and escape sequences:** `crates/kimbo-vt`. It parses and answers,
+   and raises a typed event. It knows no feature by name.
+2. **Rules and decisions** (which pane is next, may this file open, how a
+   state changes): `crates/kimbo-core`, or `crates/kimbo-claude` for what
+   Claude Code writes. Plain types, plain unit tests.
+3. **Disk, processes, network, macOS:** a service or adapter (layers 1 and
+   2), off the UI thread, writing only through `DataPaths`.
+4. **What is drawn:** a view from the kit and the tokens. It gets its data
+   from the shell and emits typed events.
+5. **Joining them:** the shell. It stays thin: no rules of its own.
+
+A setting goes in `kimbo-core`'s settings with a default, in Settings, and
+in the tests of both. An action goes in `src/actions.rs`, the key registry,
+the menu and the palette. When a part fits no layer, or a second copy of
+something looks easier than moving it, stop and move the shared part down
+first, in its own pull request.
+
 ## How modules talk
 
 - **Down:** the shell gives a view what it draws. App-wide state (settings,

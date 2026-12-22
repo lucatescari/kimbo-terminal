@@ -9,6 +9,7 @@ mod layers;
 mod licences;
 mod lints;
 mod packages;
+mod structure;
 mod targets;
 mod verify;
 
@@ -31,6 +32,9 @@ cargo xtask <task>
       the comment rules (AGENTS.md) on every tracked Rust file
   layers
       the app's module layers (AGENTS.md): no import goes up or between views
+  structure
+      which crate builds on which, how long a file may get, and what drawing
+      code leaves to the layers below (AGENTS.md)
   licences <file>
       the licence texts of the crates in the app, for the app bundle
   hook <pre-edit|post-edit|stop|bash-guard>
@@ -51,6 +55,7 @@ fn main() -> ExitCode {
         Some("install-hooks") => git_hooks::run(&root, &args[1..]),
         Some("comments") => comments::run(&root),
         Some("layers") => layers::run(&root, &args[1..]),
+        Some("structure") => structure::run(&root, &args[1..]),
         Some("licences") => licences::run(&root, &args[1..]),
         Some("hook") => return ExitCode::from(hook::run(&root, args.get(1).map(String::as_str))),
         Some("help") | None => {

@@ -112,6 +112,7 @@ fn run_lints(root: &Path, scope: &Scope, deadline: Instant) -> Outcome {
     clippy.extend(package_args(scope));
     clippy.extend(cmd::strings(&["--all-targets", "--", "-D", "warnings"]));
     let mut steps = vec![cmd::strings(&["cargo", "fmt", "--all", "--check"]), clippy];
+    steps.push(cmd::strings(&["cargo", "xtask", "structure"]));
     if scope.includes_root() {
         steps.push(cmd::strings(&["./scripts/check-data-rule.sh"]));
         steps.push(cmd::strings(&["cargo", "xtask", "layers"]));

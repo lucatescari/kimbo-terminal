@@ -14,6 +14,6 @@
 - [ ] Added or updated tests for the change
 - [ ] For a bug fix: the new test fails without the fix (say how you checked)
 - [ ] Tests check what the user would see, not only that a function was called (see `AGENTS.md`)
-- [ ] `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and `./scripts/check-data-rule.sh` are clean
-- [ ] `cargo test --lib` and the test targets you touched pass
+- [ ] Each part sits in the layer AGENTS.md gives it ("Adding a feature"), and no check got a new exception
+- [ ] `cargo xtask verify --changed` passes
 - [ ] Updated `CHANGELOG.md` (under `## Unreleased`) if user-facing
