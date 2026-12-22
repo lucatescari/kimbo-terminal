@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ⌘-clicking a file in the terminal never starts a program. Apps and scripts that would run are shown in Finder instead, also when they hide behind the name of a document. A link Kimbo refuses to open now says so.
 - Links that programs such as `ls --hyperlink`, eza and Claude Code put on file names now open.
 - File paths in the output of Claude Code and similar tools are links now, for example the one in `Update(src/main.rs)`. Paths with a line range, in Markdown links, in git diffs and inside drawn boxes work too.
+### Changed
+
+- Find starts at the match nearest the bottom of what is on screen, no longer at the oldest one.
+
+### Fixed
+
+- Find now reaches the newest output when a word appears more than 1000 times. It used to stop after the oldest 1000 matches.
 
 ## 2.1.1 - 2026-12-22
 

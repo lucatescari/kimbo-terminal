@@ -274,7 +274,7 @@ fn dimmed_pane_dims_its_selection() {
     }
 }
 
-/// Rows "a  b", "a  b", searched for "a  b": the oldest match is the
+/// Rows "a  b", "a  b", searched for "a  b": the lowest match is the
 /// current one, so a blank in it is `match-current`; a blank in the other
 /// match is `match` over `bg`. The current match is selected too;
 /// the selection colour does not cover it.
@@ -293,13 +293,13 @@ fn match_and_current_match_colours() {
         find(&mut cx, &view, "a  b");
         let image = capture(&mut cx, window);
         assert_within(
-            pixel(&image, scale, cell_at(&mut cx, &view, 1, 0).center()),
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 1).center()),
             composite(t.find_match_current, bg),
             1,
             &format!("{slug}: a blank in the current match"),
         );
         assert_within(
-            pixel(&image, scale, cell_at(&mut cx, &view, 1, 1).center()),
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 0).center()),
             composite(t.find_match, bg),
             1,
             &format!("{slug}: a blank in the other match"),

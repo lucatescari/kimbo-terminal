@@ -1,11 +1,12 @@
-//! Find in a terminal pane, by xterm addon-search's rules:
+//! Find in a terminal pane:
 //!
-//! - [`TerminalView::find`] runs a query over the whole buffer, oldest
-//!   match first ([`find_all`], at most [`MATCH_LIMIT`]). A new query
-//!   (`Restart`, or a query that differs from the last) starts at the
-//!   first match at or after the previous current match's start, else at
-//!   the oldest match. `Next` and `Prev` step and wrap;
-//!   `Prev` with no current match goes to the last.
+//! - [`TerminalView::find`] runs a query over the whole buffer and lists
+//!   its matches oldest first ([`find_all`], the newest [`MATCH_LIMIT`]).
+//!   A new query (`Restart`, or a query that differs from the last) stays
+//!   at the current match when it is one of the new query's too, else it
+//!   starts near the bottom of what is on screen ([`start_at`]). `Next`
+//!   and `Prev` step and wrap; `Prev` with no current match goes to the
+//!   last.
 //! - The current match is selected, so Copy copies it. The
 //!   selection colour is not drawn over it while the selection is exactly
 //!   that match: the current match shows in `match-current`.
@@ -25,7 +26,7 @@ use super::overlay::{selection_rects, OverlayPaint};
 use super::viewport::Viewport;
 use super::{TerminalEvent, TerminalView};
 use kimbo_core::text::search::{
-    count_text, find_all, first_at_or_after, step, FindError, FindQuery, FindResults, Match,
+    count_text, find_all, resume_at, start_at, step, FindError, FindQuery, FindResults, Match,
     MATCH_LIMIT,
 };
 use kimbo_core::text::select::{Selection, SelectionMode, Side, Span};
@@ -37,8 +38,8 @@ pub const FIND_REFRESH: Duration = Duration::from_millis(200);
 /// How [`TerminalView::find`] moves the current match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindStep {
-    /// Search again and start at the previous current match, else the
-    /// oldest match.
+    /// Search again and start at the previous current match, else near
+    /// the bottom of what is on screen.
     Restart,
     Next,
     Prev,
@@ -115,19 +116,10 @@ impl TerminalView {
         }
         let same_query = self.find.as_ref().is_some_and(|f| f.query == *query);
         if step_by == FindStep::Restart || !same_query {
-            let previous = self
-                .find
-                .as_ref()
-                .and_then(FindState::current_match)
-                .and_then(|m| locate(&**self.pane.engine(), m.start));
+            let previous = self.find.as_ref().and_then(FindState::current_match);
             let (results, bad_pattern) = self.search(query);
-            let current = if results.matches.is_empty() {
-                None
-            } else {
-                previous
-                    .and_then(|p| first_at_or_after(&**self.pane.engine(), &results, p))
-                    .or(Some(0))
-            };
+            let bottom = self.last_row_on_screen();
+            let current = start_at(&**self.pane.engine(), &results, previous, bottom);
             let refresh = self.find.take().and_then(|f| f.refresh);
             self.find = Some(FindState {
                 query: query.clone(),
@@ -191,7 +183,7 @@ impl TerminalView {
         if self.find.is_none() {
             return;
         }
-        self.refresh_find(false, cx);
+        self.refresh_find(cx);
     }
 
     /// New output: re-run the search [`FIND_REFRESH`] after it, replacing
@@ -203,32 +195,23 @@ impl TerminalView {
         find.refresh = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(FIND_REFRESH).await;
-                this.update(cx, |view, cx| view.refresh_find(true, cx)).ok();
+                this.update(cx, |view, cx| view.refresh_find(cx)).ok();
             }),
         );
     }
 
     /// Runs the query again without moving the viewport. The current
-    /// match stays when it still exists (`keep`); otherwise the first match
-    /// at or after where it was, else the oldest. Raises `FindUpdated`.
-    fn refresh_find(&mut self, keep: bool, cx: &mut Context<Self>) {
+    /// match stays while it still exists ([`resume_at`]). Raises
+    /// `FindUpdated`.
+    fn refresh_find(&mut self, cx: &mut Context<Self>) {
         let Some(find) = self.find.as_ref() else {
             return;
         };
         let query = find.query.clone();
         let old = find.current_match();
         let (results, bad_pattern) = self.search(&query);
-        let current = {
-            let engine = self.pane.engine();
-            let same = old
-                .filter(|_| keep)
-                .and_then(|m| results.matches.iter().position(|r| *r == m));
-            same.or_else(|| {
-                let at = old.and_then(|m| locate(&**engine, m.start))?;
-                first_at_or_after(&**engine, &results, at)
-            })
-            .or_else(|| (!results.matches.is_empty()).then_some(0))
-        };
+        let bottom = self.last_row_on_screen();
+        let current = resume_at(&**self.pane.engine(), &results, old, bottom);
         let new = current.and_then(|i| results.matches.get(i).copied());
         // The selection follows the current match only while it is the
         // find's (the user may have selected something else since).
@@ -251,7 +234,13 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Every match of `query`, and whether the pattern was refused.
+    /// The lowest row the viewport shows, as the engine counts rows.
+    fn last_row_on_screen(&self) -> isize {
+        let rows = self.pane.engine().size().1;
+        *Viewport::new(rows, self.offset).engine_rows().end()
+    }
+
+    /// The matches of `query`, and whether the pattern was refused.
     fn search(&self, query: &FindQuery) -> (FindResults, bool) {
         match find_all(&**self.pane.engine(), query, MATCH_LIMIT) {
             Ok(results) => (results, false),
