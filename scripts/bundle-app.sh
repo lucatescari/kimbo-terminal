@@ -101,6 +101,20 @@ mkdir -p "$APP/Contents/Resources/bin"
 cp "$LAUNCHER_SRC" "$APP/Contents/Resources/bin/$EXE"
 chmod 755 "$APP/Contents/Resources/bin/$EXE"
 
+# The licences of everything in the app. They ask to come with it.
+LICENCES="$APP/Contents/Resources/Licenses"
+REPO="$(cd "$PACKAGING/.." && pwd)"
+mkdir -p "$LICENCES"
+cp "$REPO/LICENSE" "$LICENCES/Kimbo.txt"
+cp "$REPO/THIRD_PARTY_NOTICES.md" "$LICENCES/ThirdParty.md"
+cp "$REPO/crates/kimbo-vt/THIRD_PARTY_NOTICES.md" "$LICENCES/TerminalEngine.md"
+cp "$REPO/assets/fonts/Geist-OFL.txt" "$REPO/assets/fonts/JetBrainsMonoNerdFont-OFL.txt" "$LICENCES/"
+if ! (cd "$REPO" && cargo xtask licences "$LICENCES/RustCrates.txt") >&2; then
+  rm -rf "$APP"
+  echo "bundle-app: could not collect the crates' licences" >&2
+  exit 1
+fi
+
 PLIST="$APP/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"

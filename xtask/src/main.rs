@@ -6,6 +6,7 @@ mod comments;
 mod git_hooks;
 mod hook;
 mod layers;
+mod licences;
 mod lints;
 mod packages;
 mod targets;
@@ -30,6 +31,8 @@ cargo xtask <task>
       the comment rules (AGENTS.md) on every tracked Rust file
   layers
       the app's module layers (AGENTS.md): no import goes up or between views
+  licences <file>
+      the licence texts of the crates in the app, for the app bundle
   hook <pre-edit|post-edit|stop|bash-guard>
       a Claude Code hook (.claude/settings.json); reads the event JSON on
       stdin, exit 2 blocks. KIMBO_HOOKS=off turns them all off.
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         Some("install-hooks") => git_hooks::run(&root, &args[1..]),
         Some("comments") => comments::run(&root),
         Some("layers") => layers::run(&root, &args[1..]),
+        Some("licences") => licences::run(&root, &args[1..]),
         Some("hook") => return ExitCode::from(hook::run(&root, args.get(1).map(String::as_str))),
         Some("help") | None => {
             print!("{HELP}");

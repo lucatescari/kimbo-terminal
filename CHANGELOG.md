@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- The app now contains the licence texts of all the software in it, in `Kimbo.app/Contents/Resources/Licenses`.
+
 ### Fixed
 
 - Jumping between prompts with ⌘⇧↑ and ⌘⇧↓ works in zsh and bash with Kimbo's own shell integration. Kimbo updates the scripts it installed by itself; open a new tab to use them.
