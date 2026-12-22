@@ -34,6 +34,7 @@ use anyhow::{anyhow, bail, Context as _};
 use gpui::{App, AsyncApp, Global};
 
 use crate::claude::notify::{deliver, parse_event_line, NotifyEvent};
+use crate::log_err::ResultExt as _;
 
 /// The longest line read; a longer one is dropped with its connection.
 pub const MAX_LINE: usize = 64 * 1024;
@@ -175,10 +176,22 @@ const O_NOFOLLOW: i32 = 0x0100;
 #[cfg(not(target_vendor = "apple"))]
 const O_NOFOLLOW: i32 = 0o400000;
 
+/// The lock beside the socket, given back on drop.
+struct StartLock(std::fs::File);
+
+impl Drop for StartLock {
+    /// Closing the file is not enough: a program started at the same
+    /// moment can hold a copy of it, and the lock lasts until the last
+    /// copy is closed. Unlocking frees it for all of them.
+    fn drop(&mut self) {
+        self.0.unlock().log_err();
+    }
+}
+
 /// Takes an exclusive lock on `<path>.lock` (made 0600, never through a
-/// symlink), held while the returned file lives. Another holder (a second
+/// symlink), held while the returned guard lives. Another holder (a second
 /// Kimbo starting at the same moment) is an error: this one yields.
-fn lock_beside(path: &Path) -> anyhow::Result<std::fs::File> {
+fn lock_beside(path: &Path) -> anyhow::Result<StartLock> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
@@ -193,7 +206,7 @@ fn lock_beside(path: &Path) -> anyhow::Result<std::fs::File> {
         .open(&lock_path)
         .with_context(|| format!("opening {}", lock_path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(StartLock(file)),
         Err(std::fs::TryLockError::WouldBlock) => {
             log::info!("notify socket: another Kimbo is starting; this one gets no events");
             bail!(ClearError::AlreadyListening)
@@ -579,6 +592,19 @@ mod tests {
         if let Ok(mut s) = UnixStream::connect(path) {
             s.write_all(bytes).ok();
         }
+    }
+
+    /// A program started at the same moment holds a copy of the open lock
+    /// file until it runs; the cloned handle stands in for that copy.
+    #[test]
+    fn the_start_lock_is_free_again_while_a_copy_of_its_file_is_open() {
+        let home = Home::new("lock");
+        let path = home.0.join("notify.sock");
+        let lock = lock_beside(&path).unwrap();
+        let _copy = lock.0.try_clone().unwrap();
+        assert!(lock_beside(&path).is_err(), "held while the guard lives");
+        drop(lock);
+        assert!(lock_beside(&path).is_ok(), "free once the guard is gone");
     }
 
     #[test]
