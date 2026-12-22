@@ -19,6 +19,7 @@ const SHOW_WELCOME: &str = "Show welcome on startup";
 const PREVIEW_WELCOME: &str = "Preview welcome popup";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
+const OPTION_AS_ALT: &str = "Option key sends Alt";
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {
@@ -29,6 +30,7 @@ pub(super) struct General {
     show_welcome_focus: FocusHandle,
     bell_visual_focus: FocusHandle,
     bell_sound_focus: FocusHandle,
+    option_as_alt_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -102,7 +104,29 @@ impl General {
             show_welcome_focus: cx.focus_handle(),
             bell_visual_focus: cx.focus_handle(),
             bell_sound_focus: cx.focus_handle(),
+            option_as_alt_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
+        }
+    }
+}
+
+impl General {
+    fn keyboard(&self, current: &Settings) -> Section {
+        Section {
+            label: Some("Keyboard".into()),
+            body: None,
+            footer: None,
+            rows: vec![row(
+                OPTION_AS_ALT,
+                "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.",
+                setting_switch(
+                    "general-option-as-alt",
+                    OPTION_AS_ALT,
+                    current.prefs.option_as_alt,
+                    &self.option_as_alt_focus,
+                    |s, on| s.prefs.option_as_alt = on,
+                ),
+            )],
         }
     }
 }
@@ -223,6 +247,7 @@ impl PageBody for General {
                     ),
                 ],
             },
+            self.keyboard(&current),
         ]
     }
 
@@ -244,6 +269,7 @@ impl PageBody for General {
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
             (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
             (BELL_SOUND.into(), self.bell_sound_focus.clone()),
+            (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
         ]
     }
 }
