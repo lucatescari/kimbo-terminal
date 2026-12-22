@@ -20,6 +20,18 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.1.2
+Kimbo: I fixed a lot of small things!
+
+- Links work better: ⌘-click opens files from Claude's rows, git diffs and `ls --hyperlink`, and never starts a program.
+- Find begins at the newest text, covers the whole history and stays current. ⌘G and ⌘⇧G go through the matches.
+- The menu bar and the command palette have more of what Kimbo can do, and ⌘H hides Kimbo.
+- You decide whether programs may copy to the clipboard, in Settings, General. Kimbo tells you when a pane you are not looking at copies something.
+- Kimbo looks for updates once a day while it is open.
+- Many fixes for safety and stability. Your tabs and their history can be read only by your user account.
+
+If Claude notifications were on and the path of your home folder has a space, turn them off and on again once in Settings, Claude Code.
+
 ## 2.1.1
 Kimbo: I take proper naps now!
 
