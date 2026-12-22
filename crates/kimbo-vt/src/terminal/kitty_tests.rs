@@ -389,6 +389,37 @@ fn files_are_read_only_when_allowed() {
     );
 }
 
+/// A program names a FIFO nobody writes to: opening it must not wait for
+/// a writer, the reader holds the engine and the window waits for it.
+#[cfg(unix)]
+#[test]
+fn a_fifo_is_refused_and_never_waited_for() {
+    let path = std::env::temp_dir().join(format!("kimbo-vt-fifo-{}", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let name = b64(path.to_str().unwrap().as_bytes());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let config = Config {
+            kitty_graphics_files: true,
+            ..Config::default()
+        };
+        let mut t = Terminal::new(20, 10, config);
+        t.feed(&apc("a=t,i=1,t=f,f=24,s=1,v=1", &name));
+        tx.send(reply(&mut t)).ok();
+    });
+    let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
+    std::fs::remove_file(&path).ok();
+    assert_eq!(
+        answer.expect("the engine waits for a writer"),
+        "\x1b_Gi=1;EINVAL: invalid data\x1b\\"
+    );
+}
+
 #[test]
 fn diacritics_round_trip() {
     for (i, c) in DIACRITICS.iter().enumerate() {
