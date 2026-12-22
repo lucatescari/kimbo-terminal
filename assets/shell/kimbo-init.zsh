@@ -1,8 +1,11 @@
-# Kimbo shell integration — emits OSC 133 sequences for command start/end.
+# Kimbo shell integration — emits OSC 133 sequences for prompts and commands.
 # Source this from your ~/.zshrc:
 #   source ~/.config/kimbo/shell/kimbo-init.zsh
 
-_kimbo_precmd() { printf '\e]133;D;%s\e\\' "$?"; }
+# D ends the command, A starts the prompt (what prompt jumps look for).
+# redraw=0: the shell does not draw the whole prompt again after a resize,
+# so Kimbo must not clear it.
+_kimbo_precmd() { printf '\e]133;D;%s\e\\\e]133;A;redraw=0\e\\' "$?"; }
 _kimbo_preexec() { printf '\e]133;C\e\\'; }
 
 # Only hook once.

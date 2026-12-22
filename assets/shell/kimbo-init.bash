@@ -1,4 +1,4 @@
-# Kimbo shell integration — emits OSC 133 sequences for command start/end.
+# Kimbo shell integration — emits OSC 133 sequences for prompts and commands.
 # Source this from your ~/.bashrc:
 #   source ~/.config/kimbo/shell/kimbo-init.bash
 
@@ -8,7 +8,10 @@ _kimbo_preexec() {
     [[ "$BASH_COMMAND" == *"_kimbo_precmd"* ]] && return
     printf '\e]133;C\e\\'
 }
-_kimbo_precmd() { printf '\e]133;D;%s\e\\' "$?"; }
+# D ends the command, A starts the prompt (what prompt jumps look for).
+# redraw=0: the shell does not draw the whole prompt again after a resize,
+# so Kimbo must not clear it.
+_kimbo_precmd() { printf '\e]133;D;%s\e\\\e]133;A;redraw=0\e\\' "$?"; }
 
 # Install the DEBUG trap, composing with any existing trap instead of clobbering it.
 if [[ "$(trap -p DEBUG)" != *"_kimbo_preexec"* ]]; then

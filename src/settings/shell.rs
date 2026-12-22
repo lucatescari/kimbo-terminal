@@ -37,6 +37,45 @@ pub fn write_scripts(data: &DataPaths) -> anyhow::Result<PathBuf> {
     Ok(data.dir().join(DIR))
 }
 
+/// SHA-256 of the scripts earlier versions wrote. [`refresh_installed`]
+/// replaces only these, so a script the user edited stays theirs. Add the
+/// old hash when a script changes.
+const SHIPPED: [&str; 2] = [
+    "3daf94dc6ebaf89fc07ba9921587914f2ac9d3f1e395c3c17c422d021e180d4e",
+    "225bdbea398bedfd6f071b65719859dbc1048d0f3fd978e5d5c2313a55e6c9fe",
+];
+
+/// No script comes near this size.
+const MAX_SCRIPT_BYTES: u64 = 64 * 1024;
+
+/// Brings the scripts an earlier version wrote up to date: the user's rc
+/// file sources them, and nothing else would ever replace them. Installs
+/// nothing new.
+pub fn refresh_installed(data: &DataPaths) -> anyhow::Result<()> {
+    refresh_shipped(data, &SHIPPED)
+}
+
+fn refresh_shipped(data: &DataPaths, shipped: &[&str]) -> anyhow::Result<()> {
+    for (name, text) in SCRIPTS {
+        let rel = format!("{DIR}/{name}");
+        let Some(installed) = data.read_capped(&rel, MAX_SCRIPT_BYTES)? else {
+            continue;
+        };
+        if shipped.contains(&sha256(&installed).as_str()) {
+            data.write(&rel, text.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The script for the shell at `shell_path`: a path ending in
 /// `fish` or `bash` picks that one, anything else zsh.
 pub fn script_for(shell_path: &str) -> &'static str {
@@ -85,6 +124,31 @@ mod tests {
         }
         // Idempotent.
         assert_eq!(write_scripts(&data).unwrap(), dir);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// An old script of ours is replaced, one the user edited is not, and
+    /// a script that was never installed is not added.
+    #[test]
+    fn only_our_own_old_scripts_are_refreshed() {
+        let home = temp_home("refresh");
+        let data = DataPaths::for_home(&home);
+        refresh_shipped(&data, &[]).expect("nothing installed");
+        assert!(!data.dir().join(DIR).exists(), "nothing was installed");
+
+        data.write("shell/kimbo-init.zsh", b"abc").unwrap();
+        data.write("shell/kimbo-init.bash", b"abc # mine").unwrap();
+        // SHA-256 of "abc", from FIPS 180-2.
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        refresh_shipped(&data, &[abc]).expect("refreshed");
+
+        let read = |name: &str| data.read(&format!("shell/{name}")).unwrap();
+        assert_eq!(
+            read("kimbo-init.zsh").as_deref(),
+            Some(SCRIPTS[0].1.as_bytes())
+        );
+        assert_eq!(read("kimbo-init.bash").as_deref(), Some(&b"abc # mine"[..]));
+        assert_eq!(read("kimbo-init.fish"), None);
         std::fs::remove_dir_all(&home).ok();
     }
 
