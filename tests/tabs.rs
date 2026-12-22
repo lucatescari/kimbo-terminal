@@ -721,3 +721,31 @@ async fn close_window_closes_every_tab(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+/// A shell that cannot start leaves the tabs and panes as they were and says
+/// so once, only in the window that asked.
+#[gpui::test]
+async fn a_shell_that_does_not_start_says_so_once(cx: &mut TestAppContext) {
+    install(cx);
+    let (other, _) = open(cx, "exec cat", "").await;
+    let (handle, mut vcx) = open(cx, "exec cat", "").await;
+    vcx.update(|_, cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.shell = Some("kimbo-no-such-shell".into());
+        cx.set_global(launch);
+    });
+    vcx.simulate_keystrokes("cmd-t cmd-t cmd-d");
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    let toasts = |handle: WindowHandle<KimboWindow>, vcx: &mut VisualTestContext| {
+        handle.update(vcx, |root, _, _| root.toasts()).unwrap()
+    };
+    let shown = toasts(handle, &mut vcx);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].message, "Kimbo could not start a shell");
+    assert_eq!(
+        shown[0].detail.as_deref(),
+        Some("Kimbo found no \"kimbo-no-such-shell\". Check the shell in Settings.")
+    );
+    assert!(toasts(other, &mut vcx).is_empty());
+}

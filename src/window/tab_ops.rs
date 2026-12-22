@@ -108,8 +108,7 @@ impl KimboWindow {
     ) {
         let look = look::current(cx).clone();
         if let Err(error) = self.tabs.new_tab_at(cwd, &look, window, cx) {
-            log::error!("could not open a tab: {error:#}");
-            window.play_system_bell();
+            self.shell_did_not_start("open a tab", &error, window, cx);
             return;
         }
         self.after_focus_change(window, cx);
@@ -238,9 +237,8 @@ impl KimboWindow {
                 cx,
             );
             if let Err(error) = result {
-                log::error!("could not reopen the tab: {error:#}");
                 self.workspace.closed.push_back(entry);
-                window.play_system_bell();
+                self.shell_did_not_start("reopen the tab", &error, window, cx);
                 break;
             }
             reopened = true;

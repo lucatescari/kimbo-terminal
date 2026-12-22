@@ -23,6 +23,7 @@ mod pane_ops;
 mod paste_question;
 mod render;
 mod saving;
+mod shell_errors;
 mod tab_ops;
 mod tab_rename_ops;
 mod terminal_menu_ops;

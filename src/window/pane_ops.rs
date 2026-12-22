@@ -219,8 +219,7 @@ impl KimboWindow {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = self.tabs.split_active(direction, window, cx) {
-            log::error!("could not split the pane: {error:#}");
-            window.play_system_bell();
+            self.shell_did_not_start("split the pane", &error, window, cx);
             return;
         }
         self.mascot_event(KimboEvent::PaneSplit, cx);
@@ -257,7 +256,7 @@ impl KimboWindow {
                     self.tabs
                         .new_tab_with_command(cwd, Some(command), &look, window, cx)
                 {
-                    log::error!("could not open the Claude tab: {error:#}");
+                    self.shell_did_not_start("open the Claude tab", &error, window, cx);
                     return false;
                 }
                 self.after_focus_change(window, cx);
@@ -270,7 +269,7 @@ impl KimboWindow {
             self.tabs
                 .split_leaf_with_command(pane, direction, cwd, Some(command), window, cx)
         {
-            log::error!("could not open the Claude split: {error:#}");
+            self.shell_did_not_start("open the Claude split", &error, window, cx);
             return false;
         }
         self.autosave_now(cx);
