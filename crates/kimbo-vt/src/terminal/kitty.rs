@@ -682,6 +682,12 @@ fn is_path_in_dir(dir: &str, path: &str) -> bool {
         && (path.len() == dir.len() || dir.ends_with('/') || path.as_bytes()[dir.len()] == b'/')
 }
 
+/// `O_NONBLOCK` from `<fcntl.h>`.
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(all(unix, not(target_vendor = "apple")))]
+const O_NONBLOCK: i32 = 0o4000;
+
 /// Reads `t=f` and `t=t` data (Ghostty's `readFile`): a regular file,
 /// not under `/proc`, `/sys` or `/dev` (but `/dev/shm`), `S` bytes from
 /// offset `O` (all of it with no `S`), at most [`MAX_IMAGE_BYTES`]. A
@@ -690,7 +696,7 @@ fn is_path_in_dir(dir: &str, path: &str) -> bool {
 #[cfg(unix)]
 fn read_file(medium: Medium, t: &Transmission, path: &[u8]) -> Result<Vec<u8>, LoadError> {
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     if path.is_empty() || path.contains(&0) {
         return Err(LoadError::InvalidData);
@@ -699,9 +705,17 @@ fn read_file(medium: Medium, t: &Transmission, path: &[u8]) -> Result<Vec<u8>, L
         return Err(LoadError::FilePathTooLong);
     }
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
-    // Open first; the checks below are on the file that was opened.
-    let mut file = std::fs::File::open(path).map_err(|_| LoadError::InvalidData)?;
+    // Open first; the checks below are on the file that was opened. The open
+    // does not wait: a FIFO without a writer and some devices would block.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+        .map_err(|_| LoadError::InvalidData)?;
     let meta = file.metadata().map_err(|_| LoadError::InvalidData)?;
+    if !meta.is_file() {
+        return Err(LoadError::InvalidData);
+    }
     let real = std::fs::canonicalize(path).map_err(|_| LoadError::InvalidData)?;
     // The name must still lead to the file that was opened.
     let same =
@@ -735,9 +749,6 @@ fn read_file(medium: Medium, t: &Transmission, path: &[u8]) -> Result<Vec<u8>, L
         delete = true;
     }
     let result = (|| {
-        if !meta.is_file() {
-            return Err(LoadError::InvalidData);
-        }
         if t.offset > 0 {
             file.seek(SeekFrom::Start(u64::from(t.offset)))
                 .map_err(|_| LoadError::InvalidData)?;
