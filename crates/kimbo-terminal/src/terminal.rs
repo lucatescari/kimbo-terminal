@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::descriptor::{set_cloexec, set_nonblocking};
+
 /// Why a PTY session could not start.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -262,38 +264,6 @@ unsafe fn reset_child(fd_limit: libc::c_int) {
     }
 }
 
-/// Closes `master` in every program the app itself starts.
-fn set_cloexec(master: &OwnedFd) -> Result<(), SpawnError> {
-    // SAFETY: the descriptor is open: `master` holds it, borrowed for the call.
-    let ret = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-    if ret < 0 {
-        return Err(SpawnError::Fcntl(
-            "F_SETFD FD_CLOEXEC",
-            io::Error::last_os_error(),
-        ));
-    }
-    Ok(())
-}
-
-/// Makes reads of `master` return at once, for `try_read`.
-fn set_nonblocking(master: &OwnedFd) -> Result<(), SpawnError> {
-    let fd = master.as_raw_fd();
-    // SAFETY: `fd` is open: it is held by `master`, borrowed for the call.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(SpawnError::Fcntl("F_GETFL", io::Error::last_os_error()));
-    }
-    // SAFETY: `fd` is open: it is held by `master`, borrowed for the call.
-    let ret = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    if ret < 0 {
-        return Err(SpawnError::Fcntl(
-            "F_SETFL O_NONBLOCK",
-            io::Error::last_os_error(),
-        ));
-    }
-    Ok(())
-}
-
 impl PtySession {
     /// Spawn a new PTY session using `forkpty` + `execve`.
     ///
@@ -422,7 +392,7 @@ impl PtySession {
         // take turns. The child never unlocks: it only sets itself up and
         // `execve`s.
         let fd_limit = fd_limit();
-        let (pid, spawn_error) = {
+        let (pid, spawn_error, cloexec) = {
             let guard = FORKPTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `master_fd` and `winsize_ptr` are null or point to live locals for the call,
             // and FORKPTY_LOCK is held. In the child, the code below makes only async-signal-safe
@@ -438,7 +408,13 @@ impl PtySession {
             if pid == 0 {
                 std::mem::forget(guard);
             }
-            (pid, io::Error::last_os_error())
+            // Close-on-exec before anything else, still under the lock: until
+            // then a program another thread starts takes the terminal with it.
+            (
+                pid,
+                io::Error::last_os_error(),
+                (pid > 0).then(|| set_cloexec(master_fd)),
+            )
         };
 
         if pid < 0 {
@@ -480,8 +456,8 @@ impl PtySession {
         // closes it, so the `OwnedFd` takes sole ownership.
         let master_owned = unsafe { OwnedFd::from_raw_fd(master_fd) };
 
+        cloexec.transpose()?;
         set_nonblocking(&master_owned)?;
-        set_cloexec(&master_owned)?;
 
         log::info!(
             "PTY session spawned: pid={}, master_fd={}, shell={}",
