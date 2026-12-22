@@ -910,6 +910,45 @@ async fn spinner_title_labels_and_busies(cx: &mut TestAppContext) {
     );
 }
 
+/// The busy dot redraws the whole window with each step, so it steps on a
+/// timer of its own and not with every frame of the display. A second
+/// window without a busy tab draws nothing.
+#[gpui::test]
+async fn busy_dot_redraws_at_most_30_times_a_second(cx: &mut TestAppContext) {
+    let _fx = install(cx);
+    cx.update(|cx| {
+        let mut look = kimbo::look::current(cx).clone();
+        look.mascot.enabled = false;
+        kimbo::look::install(cx, look);
+    });
+    let (other, mut other_vcx) = open(cx).await;
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, _| window.activate_window());
+    print(&mut vcx, handle, "\\033]2;⠙ codex\\007");
+    wait_for(&mut vcx, "the busy dot", |vcx| {
+        dot(vcx, handle, 0) == TabDot::Busy
+    });
+    let drawn = |vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>| {
+        handle
+            .update(vcx, |root, _, cx| {
+                root.tabs().view(0).read(cx).frames_drawn()
+            })
+            .expect("window open")
+    };
+    let (before, other_before) = (drawn(&mut vcx, handle), drawn(&mut other_vcx, other));
+    for _ in 0..120 {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_micros(8_333));
+        vcx.run_until_parked();
+    }
+    let steps = drawn(&mut vcx, handle) - before;
+    assert!(
+        (15..=32).contains(&steps),
+        "{steps} redraws in one second of a busy dot"
+    );
+    assert_eq!(drawn(&mut other_vcx, other) - other_before, 0);
+}
+
 #[gpui::test]
 async fn waiting_tooltip_cut_at_120(cx: &mut TestAppContext) {
     let fx = install(cx);
