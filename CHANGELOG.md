@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Kimbo keeps its own warnings and errors in `kimbo.log`, next to its settings, to help with bug reports. The file stays on your Mac, holds nothing from your terminals and takes 2 MB at most. Kimbo also tells you when it cannot save your tabs.
+- Kimbo tells you when a shell cannot start, for example because too many terminals are open. Before, a new tab or split just did not appear.
 
 ### Fixed
 
