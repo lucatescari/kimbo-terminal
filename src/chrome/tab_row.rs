@@ -120,6 +120,10 @@ fn breath(t: f32) -> f32 {
     (1.0 - (std::f32::consts::TAU * t).cos()) / 2.0
 }
 
+/// A breathing dot redraws at most this often: each step redraws the whole
+/// window, for as long as a program is busy.
+const BREATH_FPS: f32 = 30.0;
+
 /// A breathing dot's pose at breath `f`: scaled about its centre at paint
 /// time and faded. Animating the element's size instead snapped it to
 /// whole device pixels: a 12 px dot stepped through four sizes, and the odd
@@ -155,7 +159,9 @@ fn dot_slot(
             .text_color(look.color(key))
             .with_animation(
                 ("tab-dot-breath", ms as usize),
-                Animation::new(Duration::from_millis(ms)).repeat(),
+                Animation::new(Duration::from_millis(ms))
+                    .repeat()
+                    .with_max_fps(BREATH_FPS),
                 |el, t| el.with_transformation(breath_pose(breath(t))),
             )
             .into_any_element(),
