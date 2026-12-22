@@ -191,6 +191,8 @@ pub static RESERVED: &[(&str, &str)] = &[
     ("cmd-+", "Bigger Text"),
     ("cmd-=", "Bigger Text"),
     ("cmd-0", "Actual Size"),
+    ("cmd-g", "Next Match"),
+    ("cmd-shift-g", "Previous Match"),
 ];
 
 #[cfg(test)]
@@ -305,7 +307,11 @@ mod tests {
 
     #[test]
     fn reserved_lists_fixed_keys() {
-        assert_eq!(RESERVED.len(), 17, "9 tabs + 5 named keys + 3 text sizes");
+        assert_eq!(
+            RESERVED.len(),
+            19,
+            "9 tabs + 5 named keys + 3 text sizes + 2 match steps"
+        );
         assert!(RESERVED.contains(&("cmd-m", "Minimize")));
         assert!(RESERVED.contains(&("cmd-ctrl-f", "Enter Full Screen")));
         assert!(RESERVED.contains(&("cmd-1", "Switch to tab 1")));

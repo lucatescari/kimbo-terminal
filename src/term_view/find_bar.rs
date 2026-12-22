@@ -5,9 +5,11 @@
 //!
 //! The bar searches its target pane ([`TerminalView::find`]): every edit
 //! and toggle runs `Restart`, Enter and the down arrow button step to the
-//! next match, Shift+Enter and the up arrow button to the previous one. It follows the
-//! target's [`TerminalEvent::FindUpdated`] (output, ⌘L) to keep the count
-//! current. The window owns the bar ([`crate::KimboWindow`]): it keeps it
+//! next match, Shift+Enter and the up arrow button to the previous one.
+//! ⌘G and ⌘⇧G do the same while the bar is open, also from the terminal
+//! (the window handles them there). The bar follows the target's
+//! [`TerminalEvent::FindUpdated`] (output, ⌘L) to keep the count current.
+//! The window owns the bar ([`crate::KimboWindow`]): it keeps it
 //! while closed, so the query and toggles survive, points it at the focused
 //! pane and closes it on Escape ([`CloseFind`]) or the close button
 //! ([`FindBarEvent::Close`]).
@@ -30,6 +32,7 @@ use gpui::{
     Toggled, WeakEntity, Window,
 };
 
+use crate::keys::Chord;
 use crate::look::metrics::{
     FIND_BAR_GAP, FIND_BAR_HEIGHT, FIND_BAR_PAD_LEFT, FIND_BAR_PAD_RIGHT, FIND_COUNT_PAD_X,
     FIND_SEPARATOR_HEIGHT, FIND_SEPARATOR_MARGIN, FIND_TOGGLE_HEIGHT, FIND_TOGGLE_PAD_X,
@@ -44,12 +47,19 @@ use kimbo_core::text::search::FindQuery;
 /// The key context the bar's bindings use.
 pub const KEY_CONTEXT: &str = "FindBar";
 
-/// The bar's keys, while its field has focus, and Escape in the terminal,
-/// which closes an open bar. The window handles [`CloseFind`] only while
-/// the bar is open; otherwise that binding has no handler and Escape
-/// reaches the program.
+/// The keys of [`FindNext`] and [`FindPrev`] in the whole window, reserved
+/// in [`crate::keys::RESERVED`].
+const NEXT_KEY: &str = "cmd-g";
+const PREV_KEY: &str = "cmd-shift-g";
+
+/// The bar's keys, while its field has focus, Escape in the terminal,
+/// which closes an open bar, and ⌘G and ⌘⇧G. The window handles
+/// [`CloseFind`], [`FindNext`] and [`FindPrev`] only while the bar is open;
+/// otherwise they have no handler and Escape reaches the program.
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
+        KeyBinding::new(NEXT_KEY, FindNext, None),
+        KeyBinding::new(PREV_KEY, FindPrev, None),
         KeyBinding::new("enter", FindNext, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-enter", FindPrev, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
@@ -63,9 +73,9 @@ pub const FIND_LABEL: &str = "Find in pane";
 actions!(
     find_bar,
     [
-        /// The next match, wrapping (Enter in the bar).
+        /// The next match, wrapping (⌘G, and Enter in the bar).
         FindNext,
-        /// The previous match, wrapping (Shift+Enter in the bar).
+        /// The previous match, wrapping (⌘⇧G, and Shift+Enter in the bar).
         FindPrev,
         /// Close the find bar (Escape in the bar, or in the terminal while
         /// the bar is open).
@@ -196,7 +206,7 @@ impl FindBar {
     }
 
     /// Searches the target with the current query, moving by `step`.
-    fn run(&mut self, step: FindStep, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, step: FindStep, cx: &mut Context<Self>) {
         let query = self.query(cx);
         self.status = match self.target.as_ref().and_then(|t| t.upgrade()) {
             Some(view) if !query.text.is_empty() => {
@@ -256,6 +266,7 @@ impl FindBar {
             .whitespace_nowrap()
             .when_some(fill, |el, fill| el.bg(fill))
             .when(!on, move |el| el.hover(move |s| s.bg(hover)))
+            .tooltip(move |_, cx| ui::tooltip(label.into(), cx))
             .child(glyph)
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
@@ -264,6 +275,52 @@ impl FindBar {
                     .left_0()
                     .size_full(),
             )
+    }
+}
+
+impl FindBar {
+    /// The count, or that the pattern is invalid.
+    fn count(&self, look: &Look) -> Stateful<Div> {
+        let count = SharedString::from(self.count_text());
+        let colour = if self.status.bad_pattern {
+            TokenKey::Red
+        } else {
+            TokenKey::Fg3
+        };
+        text::mono_meta(div())
+            .id("find-count")
+            .debug_selector(|| "find-count".into())
+            .role(Role::Status)
+            .aria_label(count.clone())
+            .flex_none()
+            .px(px(FIND_COUNT_PAD_X))
+            .whitespace_nowrap()
+            .text_color(look.color(colour))
+            .child(count)
+    }
+
+    /// The previous, next and close buttons.
+    fn buttons(look: &Look, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
+        let button = |id: &'static str, glyph: Icon, label: &'static str, key: String| {
+            let tip = SharedString::from(format!("{label} ({key})"));
+            ui::icon_button(look, id, glyph, ICON_BUTTON_FIND_BAR, RADIUS_PILL, label)
+                .debug_selector(move || id.into())
+                .tooltip(move |_, cx| ui::tooltip(tip.clone(), cx))
+        };
+        let shown = |key| Chord::parse(key).map_or_else(String::new, |chord| chord.display());
+        [
+            button(
+                "find-prev",
+                Icon::ArrowUp,
+                "Previous match",
+                shown(PREV_KEY),
+            )
+            .on_click(cx.listener(|bar, _, _, cx| bar.run(FindStep::Prev, cx))),
+            button("find-next", Icon::ArrowDown, "Next match", shown(NEXT_KEY))
+                .on_click(cx.listener(|bar, _, _, cx| bar.run(FindStep::Next, cx))),
+            button("find-close", Icon::Close, "Close find", "Esc".into())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(FindBarEvent::Close))),
+        ]
     }
 }
 
@@ -278,7 +335,6 @@ impl Render for FindBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look::current(cx).clone();
         let query: SharedString = self.field.read(cx).text().to_string().into();
-        let count = self.count_text();
         let bar_box = self.boxes.bar.clone();
         let field = self.field.clone();
         let case = self
@@ -301,16 +357,7 @@ impl Render for FindBar {
                 self.boxes.regex.clone(),
             )
             .on_click(cx.listener(|bar, _, _, cx| bar.toggle_regex(cx)));
-        let button = |id: &'static str, glyph: Icon, label: &'static str| {
-            ui::icon_button(&look, id, glyph, ICON_BUTTON_FIND_BAR, RADIUS_PILL, label)
-                .debug_selector(move || id.into())
-        };
-        let prev = button("find-prev", Icon::ArrowUp, "Previous match")
-            .on_click(cx.listener(|bar, _, _, cx| bar.run(FindStep::Prev, cx)));
-        let next = button("find-next", Icon::ArrowDown, "Next match")
-            .on_click(cx.listener(|bar, _, _, cx| bar.run(FindStep::Next, cx)));
-        let close = button("find-close", Icon::Close, "Close find")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(FindBarEvent::Close)));
+        let [prev, next, close] = Self::buttons(&look, cx);
         ui::floating_layer(&look, div())
             .id("find-bar")
             .debug_selector(|| "find-bar".into())
@@ -376,18 +423,7 @@ impl Render for FindBar {
                     .overflow_hidden()
                     .child(field),
             )
-            .child(
-                text::mono_meta(div())
-                    .id("find-count")
-                    .debug_selector(|| "find-count".into())
-                    .role(Role::Status)
-                    .aria_label(SharedString::from(count.clone()))
-                    .flex_none()
-                    .px(px(FIND_COUNT_PAD_X))
-                    .whitespace_nowrap()
-                    .text_color(look.color(TokenKey::Fg3))
-                    .child(count),
-            )
+            .child(self.count(&look))
             .child(case)
             .child(regex)
             .child(

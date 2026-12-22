@@ -257,7 +257,7 @@ async fn restart_picks_the_lowest_then_steps_wrap(cx: &mut TestAppContext) {
     };
     let s = find(&mut vcx, &view, &bad, FindStep::Restart);
     assert!(s.bad_pattern);
-    assert_eq!(s.text(), "No matches");
+    assert_eq!(s.text(), "Invalid pattern");
     let s = find(&mut vcx, &view, &plain(""), FindStep::Restart);
     assert!(s.empty);
     assert_eq!(s.text(), "0/0");
@@ -723,6 +723,103 @@ async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
     );
 }
 
+/// Gives `view`'s terminal the keys with a click on an empty cell.
+fn click_terminal(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
+    let cell = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(30, 10))
+        .expect("drawn");
+    click(vcx, cell.center());
+    assert!(view_focused(vcx, view), "the click focused the terminal");
+}
+
+/// ⌘G and ⌘⇧G step from the field and from the terminal while the bar is
+/// open, and do nothing once it is closed.
+#[gpui::test]
+async fn cmd_g_steps_while_the_bar_is_open(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+    vcx.simulate_keystrokes("cmd-g");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "from the field");
+    vcx.simulate_keystrokes("cmd-shift-g");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+
+    click_terminal(&mut vcx, &view);
+    vcx.simulate_keystrokes("cmd-g cmd-g");
+    assert_eq!(count(&mut vcx, &bar), "2/3", "from the terminal");
+    assert_eq!(status(&mut vcx, &view).current, Some(1), "the pane stepped");
+    vcx.simulate_keystrokes("cmd-shift-g");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert!(view_focused(&mut vcx, &view), "the terminal keeps the keys");
+
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("cmd-g");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "still closed");
+    assert_eq!(status(&mut vcx, &view).total, 0, "nothing searched");
+}
+
+/// With the bar open and the keys in the terminal, ⌘F goes back to the
+/// field and selects the query; with the keys in the field it closes the
+/// bar.
+#[gpui::test]
+async fn cmd_f_returns_to_the_field_before_it_closes(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    vcx.simulate_keystrokes("enter");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+
+    click_terminal(&mut vcx, &view);
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_some(), "still open");
+    assert!(field_focused(&mut vcx, &bar), "the field has the keys");
+    let selection = vcx.update(|_, cx| bar.read(cx).field().read(cx).selection());
+    assert_eq!(selection, 0..6, "the query is selected");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "the match is kept");
+
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "closed");
+    assert!(view_focused(&mut vcx, &view));
+}
+
+/// Every button of the bar says what it does, with its key.
+#[gpui::test]
+async fn the_bar_buttons_have_tooltips(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    for (button, tip) in [
+        ("find-case", "tooltip:Match case"),
+        ("find-regex", "tooltip:Regular expression"),
+        ("find-prev", "tooltip:Previous match (⌘⇧G)"),
+        ("find-next", "tooltip:Next match (⌘G)"),
+        ("find-close", "tooltip:Close find (Esc)"),
+    ] {
+        let at = bounds_of(&mut vcx, button.into()).center();
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        draw(&mut vcx);
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        draw(&mut vcx);
+        assert!(vcx.debug_bounds(tip).is_some(), "{button} shows {tip}");
+        vcx.simulate_mouse_move(gpui::point(px(300.), px(200.)), None, Modifiers::none());
+        draw(&mut vcx);
+    }
+}
+
 /// While open, the bar follows the focused pane.
 #[gpui::test]
 async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
@@ -854,11 +951,11 @@ async fn click_on_the_find_bar_keeps_its_pane_and_the_keys(cx: &mut TestAppConte
 }
 
 /// A regular expression that does not compile shows the bar's invalid
-/// state (`No matches`, with the status flagged), highlights
+/// state (`Invalid pattern`, with the status flagged), highlights
 /// nothing, and steps and edits go on without a crash; a pattern that
 /// compiles again counts again.
 #[gpui::test]
-async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
+async fn invalid_regex_says_so_and_recovers(cx: &mut TestAppContext) {
     install(cx, NEEDLE_LINES);
     let (handle, mut vcx, view) = open(cx).await;
     wait_row(&mut vcx, &view, "d");
@@ -869,7 +966,7 @@ async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
     click(&mut vcx, regex.center());
     assert!(vcx.update(|_, cx| bar.read(cx).query(cx).regex), "regex on");
     vcx.simulate_input("needle (");
-    assert_eq!(count(&mut vcx, &bar), "No matches");
+    assert_eq!(count(&mut vcx, &bar), "Invalid pattern");
     assert!(
         vcx.update(|_, cx| bar.read(cx).status().bad_pattern),
         "the bar knows the pattern is invalid"
@@ -878,7 +975,7 @@ async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
     assert!(match_rows(&mut vcx, &view).is_empty(), "no highlights");
     vcx.simulate_keystrokes("enter");
     vcx.simulate_keystrokes("shift-enter");
-    assert_eq!(count(&mut vcx, &bar), "No matches", "steps do nothing");
+    assert_eq!(count(&mut vcx, &bar), "Invalid pattern", "steps do nothing");
     assert_eq!(offset(&mut vcx, &view), 0);
     vcx.simulate_keystrokes("backspace backspace");
     assert_eq!(field_text(&mut vcx, &bar), "needle");

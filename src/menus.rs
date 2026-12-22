@@ -3,6 +3,7 @@
 
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
+use crate::term_view::find_bar::{FindNext, FindPrev};
 use crate::{
     About, BringAllToFront, ClosePane, CloseTab, CloseWindow, Copy, MinimizeWindow, NewTab,
     NewWindow, NextTab, OpenSettings, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, SplitDown,
@@ -13,7 +14,7 @@ use crate::version::APP_NAME;
 
 /// The app menu (About, Settings…, Services, Quit), File (New Window, New
 /// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
-/// Select All), View (Split Right, Split Down, the text size) and Window (Minimize, Zoom,
+/// Select All, Next Match, Previous Match), View (Split Right, Split Down, the text size) and Window (Minimize, Zoom,
 /// Enter Full Screen, Show Next Tab, Show Previous Tab, Close, Bring All to
 /// Front, then AppKit's one item per open window, titled by the window's
 /// tab in front).
@@ -47,6 +48,9 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Next Match", FindNext),
+            MenuItem::action("Previous Match", FindPrev),
         ]),
         Menu::new("View").items([
             MenuItem::action("Split Right", SplitRight),

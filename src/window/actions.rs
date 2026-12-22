@@ -9,7 +9,8 @@ use crate::controls::{perform, WindowControl};
 use crate::palette::model::PaletteMode;
 use crate::panes::SplitDirection;
 use crate::settings_ui::SettingsPage;
-use crate::term_view::find_bar::CloseFind;
+use crate::term_view::find_bar::{CloseFind, FindNext, FindPrev};
+use crate::term_view::FindStep;
 use crate::KimboWindow;
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
@@ -68,11 +69,14 @@ impl KimboWindow {
         }))
         .on_action(cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)))
         // Only while the bar is open: otherwise Escape in the terminal
-        // finds no handler and reaches the program.
+        // finds no handler and reaches the program, and the menu shows the
+        // match steps disabled.
         .when(self.find_open, |root| {
             root.on_action(
                 cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.step_find(FindStep::Next, cx)))
+            .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.step_find(FindStep::Prev, cx)))
         })
         // ⌘K: closed, open on Commands; open in any mode, close.
         .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
@@ -183,6 +187,8 @@ fn hold_shortcuts(root: Root, cx: &mut Context<KimboWindow>) -> Root {
         ClearBuffer,
         Find,
         CloseFind,
+        FindNext,
+        FindPrev,
         ToggleCommandPalette,
         ToggleProjects,
         OpenSettings,

@@ -14,6 +14,7 @@ use crate::palette::{CommandPalette, PaletteEvent};
 use crate::settings;
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::term_view::find_bar::{FindBar, FindBarEvent};
+use crate::term_view::FindStep;
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::whats_new::bubble::{BubbleEvent, WhatsNewBubble};
 use crate::whats_new::notes::Entry;
@@ -340,27 +341,27 @@ impl KimboWindow {
 
     /// ⌘F: opens the find bar on the focused pane of the tab in front,
     /// with the keys in its field and its text selected (a kept query
-    /// searches again at once), or closes it. From an open Settings it
-    /// closes Settings and puts the keys in the field (one overlay holds
-    /// the keys at a time, as the palette does).
+    /// searches again at once). With the bar open it gives the field the
+    /// keys back, or closes the bar when the field has them. From an open
+    /// Settings it closes Settings and puts the keys in the field (one
+    /// overlay holds the keys at a time, as the palette does).
     pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays.settings.is_some() {
             self.close_settings(window, cx);
             if self.find_open {
-                if let Some(bar) = self.find_bar.clone() {
-                    bar.update(cx, |bar, cx| {
-                        bar.field()
-                            .update(cx, |field, cx| field.select_all_text(cx));
-                    });
-                    let focus = gpui::Focusable::focus_handle(bar.read(cx), cx);
-                    window.focus(&focus, cx);
-                    cx.notify();
-                }
+                self.focus_find_field(window, cx);
                 return;
             }
         }
         if self.find_open {
-            self.close_find(window, cx);
+            let in_field = self.find_bar.as_ref().is_some_and(|bar| {
+                gpui::Focusable::focus_handle(bar.read(cx), cx).is_focused(window)
+            });
+            if in_field {
+                self.close_find(window, cx);
+            } else {
+                self.focus_find_field(window, cx);
+            }
             return;
         }
         let Some(view) = self.tabs.active_view().cloned() else {
@@ -383,12 +384,27 @@ impl KimboWindow {
         self.find_open = true;
         bar.update(cx, |bar, cx| {
             bar.set_target(Some(view.downgrade()), window, cx);
-            bar.field()
-                .update(cx, |field, cx| field.select_all_text(cx));
         });
-        let focus = gpui::Focusable::focus_handle(bar.read(cx), cx);
+        self.focus_find_field(window, cx);
+    }
+
+    /// Puts the keys in the find field, with its text selected.
+    fn focus_find_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bar) = &self.find_bar else {
+            return;
+        };
+        let field = bar.read(cx).field().clone();
+        field.update(cx, |field, cx| field.select_all_text(cx));
+        let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// ⌘G and ⌘⇧G: the open find bar goes to the next or previous match.
+    pub(super) fn step_find(&mut self, step: FindStep, cx: &mut Context<Self>) {
+        if let Some(bar) = &self.find_bar {
+            bar.update(cx, |bar, cx| bar.run(step, cx));
+        }
     }
 
     /// Closes the find bar: its target's highlights go, and the focused

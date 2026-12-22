@@ -59,11 +59,11 @@ pub struct FindStatus {
 }
 
 impl FindStatus {
-    /// The count: `1/3`, `5/1000+`, `No matches` (also for a bad
-    /// pattern), `0/0` for an empty query.
+    /// The count: `1/3`, `5/1000+`, `No matches`, `Invalid pattern`,
+    /// `0/0` for an empty query.
     pub fn text(&self) -> String {
         if self.bad_pattern {
-            return "No matches".into();
+            return "Invalid pattern".into();
         }
         count_text(self.current, self.total, self.capped, self.empty)
     }
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(s(Some(0), 3, false, false, false).text(), "1/3");
         assert_eq!(s(Some(4), 1000, true, false, false).text(), "5/1000+");
         assert_eq!(s(None, 0, false, false, false).text(), "No matches");
-        assert_eq!(s(None, 0, false, true, false).text(), "No matches");
+        assert_eq!(s(None, 0, false, true, false).text(), "Invalid pattern");
         assert_eq!(s(None, 0, false, false, true).text(), "0/0");
     }
 }
