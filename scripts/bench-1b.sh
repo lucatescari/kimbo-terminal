@@ -149,6 +149,8 @@ run_one() {
   local file_args=()
   case "$scenario" in
     cat238|throughput) file_args=(--bench-file "$WORK/$scenario.bin") ;;
+    # macOS takes freed memory back 10 to 25 s later: judge what stays.
+    *) file_args=(--bench-hold 32) ;;
   esac
   mkdir -p "$data/home"
   local load
@@ -158,7 +160,7 @@ run_one() {
     --data-dir "$data" ${file_args[@]+"${file_args[@]}"} \
     ${DRAW_ARGS[@]+"${DRAW_ARGS[@]}"} >"$log" 2>&1 &
   CHILD=$!
-  local peak=0 kpeak=0 final="" after=0 fp cur kp
+  local peak=0 kpeak=0 final="" after=0 done_at="" fp cur kp
   while kill -0 "$CHILD" 2>/dev/null; do
     if fp=$(footprint -f bytes --noCategories -p "$CHILD" 2>/dev/null); then
       cur=$(echo "$fp" | awk '/phys_footprint:/ {print $2}')
@@ -167,10 +169,15 @@ run_one() {
         if [ "$cur" -gt "$peak" ]; then peak=$cur; fi
         if [ -n "$kp" ]; then kpeak=$kp; fi
         # Settled final value: the third sample after the result was
-        # written (about 0.5 s later, inside the app's 2 s hold).
+        # written (about 0.5 s later, inside the app's 2 s hold); for the
+        # idle scenarios the last one within 30 s of it.
         if [ -f "$out" ]; then
           after=$((after + 1))
-          if [ "$after" -le 3 ]; then final=$cur; fi
+          done_at=${done_at:-$SECONDS}
+          case "$scenario" in
+            cat238|throughput) if [ "$after" -le 3 ]; then final=$cur; fi ;;
+            *) if [ $((SECONDS - done_at)) -lt 30 ]; then final=$cur; fi ;;
+          esac
         fi
       fi
     fi
