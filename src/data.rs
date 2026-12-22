@@ -307,6 +307,31 @@ impl DataPaths {
         result
     }
 
+    /// Adds `bytes` at the end of `dir/rel`, readable by the user only. A
+    /// file that would grow past `cap` becomes `rel.old` first, in place of
+    /// the one before.
+    pub fn append(&self, rel: &str, bytes: &[u8], cap: u64) -> Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if !valid_rel(rel) {
+            bail!("bad relative path {rel:?}");
+        }
+        self.refuse_symlinked(rel, true)?;
+        let path = self.dir.join(rel);
+        fs::create_dir_all(&self.dir).context("could not create the data dir")?;
+        let len = fs::metadata(&path).map_or(0, |meta| meta.len());
+        if len > 0 && len + bytes.len() as u64 > cap {
+            fs::rename(&path, self.dir.join(format!("{rel}.old")))?;
+        }
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(O_NONBLOCK)
+            .open(&path)?;
+        file.write_all(bytes)?;
+        Ok(())
+    }
+
     /// Refuses when a folder on the way to `dir/rel` (the last part
     /// included when `include_last`) is a symlink, or resolves outside
     /// the data folder.
@@ -659,6 +684,42 @@ mod tests {
         assert!(dir.join("d/b.txt").exists());
         assert_eq!(p.path("a.txt"), Some(dir.join("a.txt")));
         assert_eq!(fs::read(t.0.join("keep.txt")).unwrap(), b"K");
+    }
+
+    #[test]
+    fn append_adds_and_starts_over_at_the_cap() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = temp("append");
+        let data = DataPaths::for_home(&home.0);
+        let read = |rel| {
+            data.read(rel)
+                .unwrap()
+                .map(|b| String::from_utf8(b).unwrap())
+        };
+        data.append("a.log", b"one\n", 10).unwrap();
+        data.append("a.log", b"two\n", 10).unwrap();
+        assert_eq!(read("a.log").as_deref(), Some("one\ntwo\n"));
+        assert_eq!(read("a.log.old"), None);
+        data.append("a.log", b"three\n", 10).unwrap();
+        assert_eq!(read("a.log").as_deref(), Some("three\n"));
+        assert_eq!(read("a.log.old").as_deref(), Some("one\ntwo\n"));
+        let mode = fs::metadata(data.dir().join("a.log"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn append_never_follows_a_symlink() {
+        let home = temp("append-link");
+        let data = DataPaths::for_home(&home.0);
+        data.ensure_dir().unwrap();
+        let outside = home.0.join("outside.txt");
+        fs::write(&outside, "mine").unwrap();
+        std::os::unix::fs::symlink(&outside, data.dir().join("a.log")).unwrap();
+        assert!(data.append("a.log", b"x", 10).is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "mine");
     }
 
     #[test]

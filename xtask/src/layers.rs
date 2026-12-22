@@ -14,7 +14,7 @@ pub fn layer(name: &str) -> Option<u8> {
     Some(match name {
         "actions" | "log_err" | "links" | "file_drop" => 0,
         "engine" | "host" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
-        | "app_icon" | "controls" => 1,
+        | "app_icon" | "controls" | "log_file" => 1,
         "settings" | "session" | "claude" | "updater" | "os" | "bell" | "keys" | "notice"
         | "release_notes" | "cli" | "system_alert" | "program_notice" => 2,
         "look" | "themes" | "ui" => 3,

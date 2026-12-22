@@ -8,6 +8,7 @@ use kimbo_core::panes::PaneId;
 use kimbo_core::session_record::{ClosingWindow, FinalSave};
 
 use super::{Autosave, AUTOSAVE_EVERY};
+use crate::notice::{self, Toast};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
 use crate::session::WindowEntry;
 use crate::startup::Startup;
@@ -83,7 +84,15 @@ impl KimboWindow {
             return false;
         }
         if autosave.writer.take_failed() {
-            self.workspace.record.write_failed();
+            log::warn!("the session was not saved");
+            if self.workspace.record.write_failed() {
+                let toast = Toast::error("Kimbo can't save your tabs")
+                    .detail(
+                        "They may not come back after a restart. Check that the disk is not full.",
+                    )
+                    .sticky();
+                notice::show(cx, toast);
+            }
         }
         let ids: Vec<Vec<PaneId>> = window
             .panes

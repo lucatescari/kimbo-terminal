@@ -39,12 +39,16 @@ pub struct SessionRecord {
     /// The final session is written: no later autosave may overwrite it (a
     /// closed last tab must stay closed).
     closed: bool,
+    failed_writes: u32,
 }
 
 impl SessionRecord {
-    /// A write failed: the next [`Self::changed`] is a change.
-    pub fn write_failed(&mut self) {
+    /// A write failed: the next [`Self::changed`] is a change. Whether the
+    /// user should hear of it: once, when it was not the only time.
+    pub fn write_failed(&mut self) -> bool {
         self.last = None;
+        self.failed_writes += 1;
+        self.failed_writes == 2
     }
 
     /// Whether `entry` with `panes` is to be written, and takes it as the
@@ -95,6 +99,13 @@ impl SessionRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_that_keeps_failing_is_reported_once() {
+        let mut record = SessionRecord::default();
+        let told: Vec<bool> = (0..4).map(|_| record.write_failed()).collect();
+        assert_eq!(told, [false, true, false, false]);
+    }
 
     fn entry(active_tab: usize) -> WindowEntry {
         WindowEntry {

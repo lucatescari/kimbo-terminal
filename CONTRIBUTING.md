@@ -95,4 +95,4 @@ It needs a clean tree, `gh`, `jq`, `cargo-audit`, the Developer ID certificate, 
 
 ## Reporting a bug
 
-Open an issue with what you expected, what happened, how to make it happen, your macOS version and Kimbo's version and build id from Settings, About (like `2.0.0 (a2fd4f1)`), and the update channel. Security problems go by email, see [SECURITY.md](SECURITY.md).
+Open an issue with what you expected, what happened, how to make it happen, your macOS version and Kimbo's version and build id from Settings, About (like `2.0.0 (a2fd4f1)`), and the update channel. Kimbo's own warnings and errors are in `kimbo.log` in `~/Library/Application Support/kimbo/`; it holds no terminal content, but look through it before you attach it. Security problems go by email, see [SECURITY.md](SECURITY.md).
