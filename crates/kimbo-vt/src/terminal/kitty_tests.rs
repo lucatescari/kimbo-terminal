@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::kitty::placeholder::{self, diacritic_index, DIACRITICS, PLACEHOLDER};
-use crate::kitty::{Format, KittyLocation};
+use crate::kitty::{Format, KittyLocation, MAX_IMAGES, MAX_PLACEMENTS};
 use crate::render::RenderRow;
 
 /// A 4 x 2 red PNG.
@@ -451,4 +451,68 @@ fn placeholder_runs_continue_and_break() {
         ),
         (4, 2, 9 | 1 << 24, 1)
     );
+}
+
+/// Sends one image and then `n` placements of it that keep the cursor,
+/// each with its own z.
+fn with_placements(n: usize, extra: &str) -> Terminal {
+    let mut t = term();
+    t.feed(&apc("a=t,i=1,f=24,s=1,v=1,q=2", "AAAA"));
+    for z in 0..n {
+        t.feed(&apc(&format!("a=p,i=1,C=1,q=2,z={z}{extra}"), ""));
+    }
+    t
+}
+
+#[test]
+fn placements_past_the_limit_drop_the_oldest_virtual_ones_too() {
+    for extra in ["", ",U=1"] {
+        let t = with_placements(5000, extra);
+        let zs: Vec<i32> = t.kitty_graphics().placements.iter().map(|p| p.z).collect();
+        assert_eq!(zs.len(), 2048, "placements with {extra:?}");
+        assert_eq!((zs[0], zs[2047]), (2952, 4999), "the newest stay, in order");
+    }
+    assert_eq!(MAX_PLACEMENTS, 2048);
+}
+
+#[test]
+fn adding_a_placement_does_not_look_up_every_other_one() {
+    let mut t = with_placements(1000, "");
+    let probes = |t: &Terminal| t.core.screen.pages.find_row_probes.get();
+    let before = probes(&t);
+    for _ in 0..4000 {
+        t.feed(&apc("a=p,i=1,C=1,q=2", ""));
+    }
+    let per_add = (probes(&t) - before) / 4000;
+    assert!(per_add <= 20, "{per_add} row lookups for each placement");
+}
+
+#[test]
+fn images_past_the_limit_drop_the_oldest_unplaced_first() {
+    let mut t = term();
+    t.feed(&apc("a=T,U=1,i=1,f=24,s=1,v=1,q=2", "AAAA"));
+    for id in 2..=3000 {
+        t.feed(&apc(&format!("a=t,i={id},f=24,s=1,v=1,q=2"), "AAAA"));
+    }
+    let g = t.kitty_graphics();
+    assert_eq!(g.images.len(), 1024);
+    assert_eq!(MAX_IMAGES, 1024);
+    assert!(g.image(1).is_some(), "the placed image stays");
+    assert!(g.image(1977).is_none() && g.image(1978).is_some());
+    assert!(g.image(3000).is_some(), "the newest is stored");
+}
+
+#[test]
+fn an_image_that_goes_for_a_newer_one_takes_its_placements_with_it() {
+    let mut t = term();
+    for id in 1..=1025 {
+        t.feed(&apc(&format!("a=T,U=1,i={id},f=24,s=1,v=1,q=2"), "AAAA"));
+    }
+    let g = t.kitty_graphics();
+    assert_eq!((g.images.len(), g.placements.len()), (1024, 1024));
+    assert!(
+        g.image(1).is_none(),
+        "every image is placed: the oldest goes"
+    );
+    assert_eq!(g.placements[0].image_id, 2);
 }

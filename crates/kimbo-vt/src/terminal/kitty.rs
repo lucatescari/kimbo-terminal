@@ -438,9 +438,10 @@ impl Core {
     }
 
     /// Placements whose row left the scrollback go (Ghostty reaps these
-    /// garbage placements whenever a placement is added).
+    /// garbage placements whenever a placement is added; here when enough
+    /// were added, see `ImageStorage::reap_due`).
     fn kitty_reap(&mut self) {
-        if !self.screen.kitty.has_pins() {
+        if !self.screen.kitty.reap_due() {
             return;
         }
         let pages = &self.screen.pages;
@@ -480,38 +481,40 @@ impl Core {
         filter: impl Fn(&KittyPlacement) -> bool,
     ) {
         let target = self.screen.pages.scrollback_rows() + usize::from(y);
-        let rects: Vec<(KittyPlacement, bool)> = self.kitty_pins(|core, p, img| {
+        let picked = self.kitty_pins(|core, p, img| {
             core.kitty_rect(p, img).is_some_and(|((t, b), (l, r))| {
                 t <= target && target <= b && l <= x && x <= r && filter(p)
             })
         });
-        self.kitty_remove(&rects, free);
+        self.kitty_remove(&picked, free);
     }
 
-    /// Every placement with whether `select` picks it.
+    /// For every placement, whether it is a pin that `select` picks.
     fn kitty_pins(
         &self,
         select: impl Fn(&Core, &KittyPlacement, &KittyImage) -> bool,
-    ) -> Vec<(KittyPlacement, bool)> {
-        let snapshot = self.screen.kitty.snapshot();
-        snapshot
-            .placements
-            .iter()
+    ) -> Vec<bool> {
+        let kitty = &self.screen.kitty;
+        kitty
+            .placements()
             .map(|p| {
-                let picked = snapshot
-                    .image(p.image_id)
-                    .is_some_and(|img| select(self, p, img));
-                (*p, picked)
+                p.location != KittyLocation::Virtual
+                    && kitty
+                        .image(p.image_id)
+                        .is_some_and(|img| select(self, p, img))
             })
             .collect()
     }
 
     /// Removes the placements `picked` marks (from [`Core::kitty_pins`]).
-    fn kitty_remove(&mut self, picked: &[(KittyPlacement, bool)], free: bool) {
+    fn kitty_remove(&mut self, picked: &[bool], free: bool) {
+        if !picked.contains(&true) {
+            return;
+        }
         let mut it = picked.iter();
         self.screen
             .kitty
-            .remove_placements(free, |_, _| it.next().is_some_and(|(_, picked)| *picked));
+            .remove_placements(free, |_, _| it.next().is_some_and(|picked| *picked));
     }
 
     /// `a=d` (Ghostty's `ImageStorage.delete`).
