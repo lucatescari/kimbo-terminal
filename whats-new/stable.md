@@ -2,6 +2,16 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.2.0
+Kimbo: I keep an eye on all your agents now!
+
+This version is about working with several agents at once.
+
+- Press ⌘J to go to the next agent that waits for you, in any tab or window.
+- After a restart, one click brings your Claude sessions back, each in its old pane.
+- Tabs show what Codex, Copilot CLI, OpenCode and other agents are doing, not only Claude Code.
+- Messages from Claude are clearer, and you get none for the pane you are looking at.
+
 ## 2.1.2
 Kimbo: I fixed a lot of small things!
 

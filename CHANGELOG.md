@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.2.0 - 2026-12-22
+
 ### Added
 
 - Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. Claude Code itself reports faster this way. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
