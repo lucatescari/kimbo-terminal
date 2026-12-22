@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{App, Window};
+use kimbo_core::settings::ClaudeResume;
 
 use super::opening::{free_window_key, is_later_window_key};
 use super::Opening;
@@ -11,6 +12,7 @@ use crate::look::Look;
 use crate::panes::PaneId;
 use crate::session::book::SessionBook;
 use crate::session::WindowEntry;
+use crate::settings;
 use crate::startup::{remap_active, Startup, MAIN_WINDOW};
 use crate::tabs::Tabs;
 use crate::KimboWindow;
@@ -138,6 +140,11 @@ fn restore_tabs(
     let mut adopted = Vec::new();
     let mut budget = cx.global::<Startup>().restore_budget;
     let mut panes_left = cx.global::<Startup>().restore_panes_left;
+    let automatic = settings::current(cx).prefs.claude_resume == ClaudeResume::Automatic;
+    let mut starts_left = cx.global::<Startup>().claude_starts_left;
+    if !automatic {
+        starts_left = 0;
+    }
     for tab in &entry.tabs {
         // Past the launch's pane cap: the tab is dropped.
         if panes_left == 0 {
@@ -151,6 +158,7 @@ fn restore_tabs(
             home.as_deref(),
             &mut budget,
             &mut panes_left,
+            &mut starts_left,
             look,
             window,
             cx,
@@ -175,5 +183,8 @@ fn restore_tabs(
     let startup = cx.global_mut::<Startup>();
     startup.restore_budget = budget;
     startup.restore_panes_left = panes_left;
+    if automatic {
+        startup.claude_starts_left = starts_left;
+    }
     (opened, adopted)
 }

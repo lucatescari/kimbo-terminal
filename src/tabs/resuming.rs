@@ -20,21 +20,24 @@ use crate::term_view::spawn_pane_preloaded;
 
 impl BuiltTab {
     /// Notes on each pane the Claude session its leaf of `shape` was saved
-    /// with, unless the leaf's folder is gone.
+    /// with ([`saved_session`]), unless it started already.
     pub(super) fn note_sessions(&mut self, shape: &ShapeNode) {
         for (id, leaf) in self.ids.iter().zip(shape.leaves()) {
-            let ShapeNode::Leaf { cwd, claude, .. } = leaf else {
-                continue;
-            };
-            if let Some(slot) = self.tab.panes.slot_mut(*id) {
-                slot.resume = claude
-                    .as_deref()
-                    .and_then(SessionId::parse)
-                    .filter(|_| leaf_dir(cwd.as_deref(), None).is_some())
-                    .map(SavedRun::offered);
+            if let Some(slot) = self.tab.panes.slot_mut(*id).filter(|s| s.resume.is_none()) {
+                slot.resume = saved_session(leaf).map(SavedRun::offered);
             }
         }
     }
+}
+
+/// The Claude session `leaf` was saved with, unless the leaf's folder is
+/// gone.
+pub(super) fn saved_session(leaf: &ShapeNode) -> Option<SessionId> {
+    let ShapeNode::Leaf { cwd, claude, .. } = leaf else {
+        return None;
+    };
+    leaf_dir(cwd.as_deref(), None)?;
+    SessionId::parse(claude.as_deref()?)
 }
 
 impl Tabs {

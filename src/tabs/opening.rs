@@ -1,15 +1,19 @@
 //! Opening tabs and splitting panes: spawning the shells and putting their
 //! views in place.
 
+use super::resuming::saved_session;
 use super::Tabs;
 use super::{Tab, TabsHost};
+use crate::claude::resume::resume_command;
 use crate::look::{self, Look};
 use crate::pane::Pane;
 use crate::panes::{predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId};
 use crate::term_view::{spawn_pane_preloaded, spawn_pane_with, TerminalView};
 use gpui::prelude::*;
 use gpui::{Context, Window};
+use kimbo_claude::SessionId;
 use kimbo_config::look::TerminalFont;
+use kimbo_core::saved_run::SavedRun;
 use kimbo_core::workspace::TabId;
 use std::path::PathBuf;
 
@@ -18,6 +22,15 @@ use std::path::PathBuf;
 pub(super) struct BuiltTab {
     pub(super) tab: Tab,
     pub(super) ids: Vec<PaneId>,
+}
+
+/// How a pane of a tab built by [`Tabs::build_tab`] starts.
+pub(super) struct LeafStart {
+    pub(super) dir: Option<PathBuf>,
+    /// What its engine is fed first.
+    pub(super) preload: Option<Vec<u8>>,
+    /// The session Claude continues in it at once.
+    pub(super) claude: Option<SessionId>,
 }
 
 /// The last path component of the shell (`/bin/zsh` is `zsh`), from
@@ -108,6 +121,8 @@ impl Tabs {
     /// ([`crate::session::restore::MAX_RESTORED_PANES`] in all): the tree
     /// keeps only its first `panes_left` leaves ([`keep_leaves`]), which
     /// are taken off it; with none left it is an error and nothing spawns.
+    /// `starts_left` is how many saved Claude sessions may still start by
+    /// themselves; the others wait for the user.
     #[expect(
         clippy::too_many_arguments,
         reason = "a restored tab is built from its session entry, budgets, look and window context"
@@ -119,6 +134,7 @@ impl Tabs {
         home: Option<&std::path::Path>,
         budget: &mut usize,
         panes_left: &mut usize,
+        starts_left: &mut usize,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<H>,
@@ -158,10 +174,15 @@ impl Tabs {
                 *budget -= raw.len();
             }
             files.push(scrollback.clone().zip(raw.as_ref().map(Vec::len)));
-            leaves.push((
-                leaf_dir(cwd.as_deref(), home),
-                replay_bytes(raw, RESTORED_SEPARATOR, claude.as_deref()),
-            ));
+            let starts = saved_session(leaf).filter(|_| *starts_left > 0);
+            if starts.is_some() {
+                *starts_left -= 1;
+            }
+            leaves.push(LeafStart {
+                dir: leaf_dir(cwd.as_deref(), home),
+                preload: replay_bytes(raw, RESTORED_SEPARATOR, claude.as_deref()),
+                claude: starts,
+            });
         }
         let mut built = self.build_tab(
             &shape,
@@ -208,14 +229,15 @@ impl Tabs {
             .iter()
             .map(|leaf| {
                 let cwd = leaf.cwd.as_ref().map(|c| c.display().to_string());
-                (
-                    leaf_dir(cwd.as_deref(), home),
-                    replay_bytes(
+                LeafStart {
+                    dir: leaf_dir(cwd.as_deref(), home),
+                    preload: replay_bytes(
                         Some(leaf.scrollback.clone()),
                         REOPENED_SEPARATOR,
                         leaf.claude_resume.as_deref(),
                     ),
-                )
+                    claude: None,
+                }
             })
             .collect();
         let mut built = self.build_tab(
@@ -235,8 +257,7 @@ impl Tabs {
         Ok(())
     }
 
-    /// A tab built from `shape`, one pane per leaf (`leaves`: its folder
-    /// and what its engine is fed first, in leaf order). Not yet in the
+    /// A tab built from `shape`, one pane per leaf, in leaf order. Not yet in the
     /// row ([`Self::place`]). On error the panes started so far end.
     #[expect(
         clippy::too_many_arguments,
@@ -245,7 +266,7 @@ impl Tabs {
     pub(super) fn build_tab<H: TabsHost>(
         &mut self,
         shape: &crate::session::ShapeNode,
-        leaves: Vec<(Option<PathBuf>, Option<Vec<u8>>)>,
+        leaves: Vec<LeafStart>,
         focused_leaf: usize,
         name: Option<String>,
         user_name: Option<String>,
@@ -262,16 +283,22 @@ impl Tabs {
         let mut spawned = Vec::new();
         let mut first_dir = None;
         let mut shell_label = None;
-        for (i, (dir, preload)) in leaves.into_iter().enumerate() {
+        for (i, leaf) in leaves.into_iter().enumerate() {
+            let LeafStart {
+                dir,
+                preload,
+                claude,
+            } = leaf;
             if i == 0 {
                 first_dir = dir.clone();
             }
+            let command = claude.as_ref().map(resume_command);
             let (pane, font, shell) =
-                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload, None)?;
+                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload, command)?;
             let pane_id = PaneId::next();
             let label = shell_name(shell.as_deref());
             shell_label.get_or_insert(label.clone());
-            spawned.push((pane_id, pane, font, label, dir));
+            spawned.push((pane_id, pane, font, label, dir, claude));
         }
         anyhow::ensure!(!spawned.is_empty(), "the tab has no pane");
         let ids: Vec<PaneId> = spawned.iter().map(|(id, ..)| *id).collect();
@@ -279,10 +306,11 @@ impl Tabs {
         let focused_dir = spawned
             .iter()
             .find(|(pid, ..)| *pid == focused)
-            .and_then(|(.., dir)| dir.clone());
+            .and_then(|(.., dir, _)| dir.clone());
         let mut slots = std::collections::HashMap::new();
-        for (pane_id, pane, font, label, _) in spawned {
-            let slot = Self::make_slot(id, pane_id, pane, label, &font, look, window, cx);
+        for (pane_id, pane, font, label, _, claude) in spawned {
+            let mut slot = Self::make_slot(id, pane_id, pane, label, &font, look, window, cx);
+            slot.resume = claude.map(|session| SavedRun::offered(session).started());
             slots.insert(pane_id, slot);
         }
         let mut next = ids.iter().copied();

@@ -40,6 +40,9 @@ pub struct Startup {
     /// Panes the launch may still restore, all windows together (starts at
     /// [`crate::session::restore::MAX_RESTORED_PANES`]).
     pub restore_panes_left: usize,
+    /// How many Claude sessions may still start by themselves in the
+    /// restored panes.
+    pub claude_starts_left: usize,
     /// Where a tab with no folder opens (`$HOME`).
     pub home: Option<PathBuf>,
 }
@@ -82,6 +85,7 @@ impl Startup {
             focused,
             restore_budget: crate::session::book::MAX_SESSION_BYTES,
             restore_panes_left: crate::session::restore::MAX_RESTORED_PANES,
+            claude_starts_left: kimbo_core::saved_run::MAX_AT_ONCE,
             home,
         }
     }

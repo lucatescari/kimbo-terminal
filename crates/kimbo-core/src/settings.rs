@@ -40,6 +40,7 @@ macro_rules! choice {
 choice!(Density { Compact => "compact", Comfortable => "comfortable", Roomy => "roomy" });
 choice!(OpenOnLaunch { Last => "last", Home => "home", Workspace => "workspace" });
 choice!(SplitTarget { Vertical => "vertical", Horizontal => "horizontal", Tab => "tab" });
+choice!(ClaudeResume { Ask => "ask", Automatic => "automatic", Never => "never" });
 choice!(ThemePickerMode { All => "all", Dark => "dark", Light => "light" });
 choice!(ShellChoice { Zsh => "zsh", Bash => "bash", Fish => "fish", Nushell => "nushell" });
 choice!(Tri { Unset => "unset", On => "on", Off => "off", Dismissed => "dismissed" });
@@ -57,6 +58,9 @@ pub struct UiPrefs {
     pub claude_hud_show_plan: bool,
     pub claude_auto_split_branches: bool,
     pub claude_split_target: SplitTarget,
+    /// What happens at launch to the Claude sessions that ran in the panes
+    /// (`claudeResume`).
+    pub claude_resume: ClaudeResume,
     pub claude_rate_limits_enabled: Tri,
     pub notify_on_stop: Tri,
     pub notify_on_permission: Tri,
@@ -110,6 +114,7 @@ impl Default for UiPrefs {
             claude_hud_show_plan: false,
             claude_auto_split_branches: true,
             claude_split_target: SplitTarget::Vertical,
+            claude_resume: ClaudeResume::Ask,
             claude_rate_limits_enabled: Tri::Unset,
             notify_on_stop: Tri::Unset,
             notify_on_permission: Tri::Unset,
@@ -167,6 +172,7 @@ pub const PREF_KEYS: &[&str] = &[
     "claudeHudShowPlan",
     "claudeAutoSplitBranches",
     "claudeSplitTarget",
+    "claudeResume",
     "claudeRateLimitsEnabled",
     "notifyOnStop",
     "notifyOnPermission",
@@ -226,6 +232,9 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     p.claude_split_target = e("claudeSplitTarget")
         .and_then(SplitTarget::parse)
         .unwrap_or(d.claude_split_target);
+    p.claude_resume = e("claudeResume")
+        .and_then(ClaudeResume::parse)
+        .unwrap_or(d.claude_resume);
     p.claude_rate_limits_enabled = tri("claudeRateLimitsEnabled");
     p.notify_on_stop = tri("notifyOnStop");
     p.notify_on_permission = tri("notifyOnPermission");
@@ -275,6 +284,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
         "claudeSplitTarget".into(),
         json!(prefs.claude_split_target.as_str()),
     );
+    o.insert("claudeResume".into(), json!(prefs.claude_resume.as_str()));
     for (key, tri) in [
         ("claudeRateLimitsEnabled", prefs.claude_rate_limits_enabled),
         ("notifyOnStop", prefs.notify_on_stop),
@@ -615,6 +625,7 @@ mod tests {
             claude_rate_limits_enabled: Tri::Unset,
             last_workspace: Some(PathBuf::from("/tmp/proj")),
             programs_copy: false,
+            claude_resume: ClaudeResume::Automatic,
             ..UiPrefs::default()
         };
         let v: serde_json::Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
@@ -624,6 +635,7 @@ mod tests {
         assert_eq!(v["notifyOnPermission"], true);
         assert_eq!(v["lastWorkspace"], "/tmp/proj");
         assert_eq!(v["programsCopy"], false);
+        assert_eq!(v["claudeResume"], "automatic");
         assert!(v.get("tabStyle").is_none());
         assert!(v.get("claudeRateLimitsEnabled").is_none());
         assert_eq!(prefs_from_json(&prefs_to_json(&p)).0, p);
@@ -655,6 +667,7 @@ mod tests {
         assert!(u.transparent_black_bg && u.claude_hud_enabled && u.claude_auto_split_branches);
         assert!(!u.claude_hud_extended && !u.claude_hud_show_plan);
         assert_eq!(u.claude_split_target, SplitTarget::Vertical);
+        assert_eq!(u.claude_resume, ClaudeResume::Ask, "none starts by itself");
         assert_eq!(u.claude_rate_limits_enabled, Tri::Unset);
         assert!(!u.notify_sound_enabled && u.bell_visual && !u.bell_sound);
         assert!(!u.option_as_alt, "Option types @ on a Swiss keyboard");
