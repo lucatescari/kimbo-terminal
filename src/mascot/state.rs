@@ -82,6 +82,15 @@ impl MoodMachine {
         self.reaction_deadline = None;
         self.current = mood;
         self.reaction_deadline = mood.duration_ms().map(|d| now.ms + d);
+        self.sleep_again_later(now);
+    }
+
+    /// Restarts the sleepy timer when it already ran out: whatever woke
+    /// Kimbo without a keystroke must not keep it awake for good.
+    fn sleep_again_later(&mut self, now: Now) {
+        if self.current != Mood::Sleepy && self.idle_deadline.is_none() {
+            self.idle_deadline = Some(now.ms + IDLE_AFTER);
+        }
     }
 
     pub fn release(&mut self, mood: Mood) {
@@ -137,6 +146,7 @@ impl MoodMachine {
                 }
             }
         }
+        self.sleep_again_later(now);
         (self.current != before).then_some(self.current)
     }
 }
@@ -216,6 +226,40 @@ mod tests {
         let mut m = MoodMachine::new(at(0));
         m.trigger(Mood::Happy, at(119_500));
         assert_eq!(m.tick(at(121_000)), Some(Mood::Idle));
+    }
+
+    /// A command that ends while Kimbo sleeps wakes it; with no key
+    /// pressed it falls asleep again two minutes later.
+    #[test]
+    fn falls_asleep_again_after_a_reaction_woke_it() {
+        let mut m = MoodMachine::new(at(0));
+        assert_eq!(m.tick(at(120_000)), Some(Mood::Sleepy));
+        m.trigger(Mood::Happy, at(200_000));
+        assert_eq!(m.tick(at(201_200)), Some(Mood::Idle));
+        assert_eq!(m.tick(at(319_999)), None);
+        assert_eq!(m.tick(at(320_000)), Some(Mood::Sleepy));
+    }
+
+    /// The same for a running program, and when it ends.
+    #[test]
+    fn falls_asleep_again_after_focus_woke_it() {
+        let mut m = MoodMachine::new(at(0));
+        m.tick(at(120_000));
+        m.trigger(Mood::Focused, at(200_000));
+        m.release(Mood::Focused);
+        assert_eq!(m.current(), Mood::Idle);
+        assert_eq!(m.tick(at(320_000)), Some(Mood::Sleepy));
+    }
+
+    /// Getting sleepy in the middle of a reaction does not leave it awake
+    /// for good once the reaction ends.
+    #[test]
+    fn falls_asleep_after_a_reaction_that_outlived_the_timer() {
+        let mut m = MoodMachine::new(at(0));
+        m.trigger(Mood::Happy, at(119_500));
+        assert_eq!(m.tick(at(120_000)), Some(Mood::Sleepy));
+        assert_eq!(m.tick(at(120_700)), Some(Mood::Idle));
+        assert_eq!(m.tick(at(240_700)), Some(Mood::Sleepy));
     }
 
     #[test]

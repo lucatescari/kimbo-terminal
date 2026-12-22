@@ -89,6 +89,9 @@ pub struct UiPrefs {
     pub confirm_paste: bool,
     /// Show the notifications programs send (`notifyPrograms`).
     pub notify_programs: bool,
+    /// Kimbo lies still while asleep, which asks for no frames
+    /// (`kimboRests`). Off: it keeps swaying.
+    pub kimbo_rests: bool,
 }
 
 impl Default for UiPrefs {
@@ -119,6 +122,7 @@ impl Default for UiPrefs {
             option_as_alt: false,
             confirm_paste: true,
             notify_programs: true,
+            kimbo_rests: true,
         }
     }
 }
@@ -172,6 +176,7 @@ pub const PREF_KEYS: &[&str] = &[
     "optionAsAlt",
     "confirmPaste",
     "notifyPrograms",
+    "kimboRests",
 ];
 
 /// Kimbo writes `ui-prefs.json` as `{"version":1,"prefs":{...}}` (Kimbo
@@ -235,6 +240,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     p.option_as_alt = b("optionAsAlt", d.option_as_alt);
     p.confirm_paste = b("confirmPaste", d.confirm_paste);
     p.notify_programs = b("notifyPrograms", d.notify_programs);
+    p.kimbo_rests = b("kimboRests", d.kimbo_rests);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -301,6 +307,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("optionAsAlt".into(), json!(prefs.option_as_alt));
     o.insert("confirmPaste".into(), json!(prefs.confirm_paste));
     o.insert("notifyPrograms".into(), json!(prefs.notify_programs));
+    o.insert("kimboRests".into(), json!(prefs.kimbo_rests));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -642,7 +649,7 @@ mod tests {
         assert_eq!(u.claude_rate_limits_enabled, Tri::Unset);
         assert!(!u.notify_sound_enabled && u.bell_visual && !u.bell_sound);
         assert!(!u.option_as_alt, "Option types @ on a Swiss keyboard");
-        assert!(u.confirm_paste && u.notify_programs);
+        assert!(u.confirm_paste && u.notify_programs && u.kimbo_rests);
         assert_eq!(u.theme_picker_mode, ThemePickerMode::All);
         assert_eq!(u.last_workspace, None);
     }

@@ -2922,6 +2922,11 @@ async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
                     .to_string()
             ),
             (
+                "Rest when idle".to_string(),
+                "After two minutes without typing, Kimbo falls asleep and lies still, which saves battery. Off: Kimbo keeps moving."
+                    .to_string()
+            ),
+            (
                 "Corner".to_string(),
                 "Where Kimbo docks inside the focused pane.".to_string()
             ),
@@ -2952,6 +2957,12 @@ async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
         Some(badge::badge_origin(Corner::TopLeft, size_b)),
         "window B's badge moved to the top left"
     );
+
+    // Rest when idle is on until it is switched off.
+    assert!(!switch_off(&mut vcx_a, "Rest when idle"));
+    click_on(&mut vcx_a, "switch:Rest when idle");
+    assert!(switch_off(&mut vcx_a, "Rest when idle"));
+    assert!(!vcx_a.update(|_, cx| kimbo::settings::current(cx).prefs.kimbo_rests));
 
     // Show Kimbo: off. B loses its badge at once, A once Settings closes.
     assert!(!switch_off(&mut vcx_a, "Show Kimbo"));
@@ -4112,7 +4123,12 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
         ),
         SettingsPage::Kimbo => (
             &["Widget", "Choose your Kimbo", "Shell integration"],
-            &["Show Kimbo", "Corner", "Enable shell integration"],
+            &[
+                "Show Kimbo",
+                "Rest when idle",
+                "Corner",
+                "Enable shell integration",
+            ],
         ),
         SettingsPage::ClaudeCode => (
             &["HUD", "Branches & forks", "Notifications", "Account"],
