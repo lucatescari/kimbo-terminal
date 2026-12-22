@@ -64,9 +64,10 @@ Coming from Kimbo 1? Kimbo 2 updates over it in place. Your settings, themes, ta
 | ⌘+ and ⌘- | Bigger and smaller text |
 | ⌘0 | Text size from Settings |
 | ⌘, | Settings |
+| ⌘H and ⌥⌘H | Hide Kimbo, hide all other apps |
 | ⌘Q | Quit |
 
-Every shortcut but ⌘1 to ⌘9 and the text size can be changed in Settings, Keybindings.
+Every shortcut but ⌘1 to ⌘9, the text size and hiding can be changed in Settings, Keybindings.
 
 ## Configuration
 

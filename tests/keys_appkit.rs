@@ -693,8 +693,8 @@ async fn rebind_updates_the_real_menu_and_key(cx: &mut AsyncApp) -> TestResult {
     a.probe.expect_all_empty(cx, "window B's keys").await
 }
 
-/// The real menus, validated by AppKit: File > New Window and Kimbo >
-/// Settings… are enabled, File > Reopen
+/// The real menus, validated by AppKit: File > New Window, Kimbo >
+/// Settings…, Hide Kimbo and Hide Others are enabled, File > Reopen
 /// Closed Tab is disabled (no closed tab to reopen) but keeps its key.
 async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult {
     let _win = Win::open(cx, "menu_items_enable_with_their_handlers").await?;
@@ -715,6 +715,24 @@ async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult 
             enabled: true,
         },
         "Kimbo > Settings…",
+    )?;
+    expect_eq(
+        menu_item(None, &format!("Hide {APP_NAME}"))?,
+        ShownItem {
+            key: "h".into(),
+            mask: CMD,
+            enabled: true,
+        },
+        "Kimbo > Hide Kimbo",
+    )?;
+    expect_eq(
+        menu_item(None, "Hide Others")?,
+        ShownItem {
+            key: "h".into(),
+            mask: CMD | ALT,
+            enabled: true,
+        },
+        "Kimbo > Hide Others",
     )?;
     expect_eq(
         menu_item(Some("File"), "Reopen Closed Tab")?,

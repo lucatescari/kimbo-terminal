@@ -112,6 +112,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
     cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &OpenWebsite, cx| cx.open_url(version::WEBSITE_URL));
+    cx.on_action(|_: &OpenIssues, cx| cx.open_url(&format!("{}/issues", version::REPO_URL)));
     cx.on_action(|_: &ZoomIn, cx| settings_apply::zoom_font(settings_apply::FontZoom::In, cx));
     cx.on_action(|_: &ZoomOut, cx| settings_apply::zoom_font(settings_apply::FontZoom::Out, cx));
     cx.on_action(|_: &ZoomReset, cx| {

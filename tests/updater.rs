@@ -532,6 +532,49 @@ mod ui {
         assert_eq!(updates_line(&mut vcx_b, b), "v1.3.0 is available.");
     }
 
+    /// Kimbo > Check for Updates… opens About and looks right away. Picked
+    /// again while the download runs, it leaves the download alone.
+    #[gpui::test]
+    async fn the_menu_checks_and_shows_the_result_in_about(cx: &mut TestAppContext) {
+        let gate = std::sync::Arc::new(AtomicBool::new(false));
+        let route = tarball_route("1.3.0");
+        let server = us::UpServer::start(vec![
+            (
+                "latest.json",
+                us::Route::Body(latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig")),
+            ),
+            (
+                route.as_str(),
+                us::Route::Gated(us::read_fixture("app-1.3.0.tar.gz"), gate.clone()),
+            ),
+        ]);
+        let base = server.base();
+        let bundle = running_bundle();
+        us::install_app(cx, move |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.bundle = Some(bundle);
+            env
+        });
+        let (a, mut vcx) = us::open(cx).await;
+        vcx.dispatch_action(kimbo::CheckForUpdates);
+        us::wait_until(&mut vcx, "the release", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        assert_eq!(updates_line(&mut vcx, a), "v1.3.0 is available.");
+        assert_eq!(server.hits("latest.json"), 1);
+
+        us::click_on(&mut vcx, "button:Download & install");
+        us::wait_until(&mut vcx, "the download", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Downloading(_))
+        });
+        vcx.dispatch_action(kimbo::CheckForUpdates);
+        us::draw(&mut vcx);
+        assert!(matches!(us::status(&mut vcx), UpdateUi::Downloading(_)));
+        assert_eq!(server.hits("latest.json"), 1, "no second check");
+        vcx.update(|_, cx| kimbo::updater::state::cancel(cx));
+        gate.store(true, Ordering::SeqCst);
+    }
+
     /// Two windows, one download: started from A's About, B's About shows
     /// the same download line; Cancel in B stops it for both, offers
     /// the release again, and the tarball was fetched once.

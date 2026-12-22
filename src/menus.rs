@@ -5,19 +5,17 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::term_view::find_bar::{FindNext, FindPrev};
 use crate::{
-    About, BringAllToFront, ClosePane, CloseTab, CloseWindow, Copy, MinimizeWindow, NewTab,
-    NewWindow, NextTab, OpenSettings, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, SplitDown,
-    SplitRight, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
+    About, BringAllToFront, CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Copy,
+    Find, Hide, HideOthers, MinimizeWindow, NewTab, NewWindow, NextTab, OpenIssues, OpenSettings,
+    OpenWebsite, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, ShowAll, ShowWhatsNew,
+    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomIn, ZoomOut,
+    ZoomReset, ZoomWindow,
 };
 
 use crate::version::APP_NAME;
 
-/// The app menu (About, Settings…, Services, Quit), File (New Window, New
-/// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
-/// Select All, Next Match, Previous Match), View (Split Right, Split Down, the text size) and Window (Minimize, Zoom,
-/// Enter Full Screen, Show Next Tab, Show Previous Tab, Close, Bring All to
-/// Front, then AppKit's one item per open window, titled by the window's
-/// tab in front).
+/// The app menu, File, Edit, View, Window and Help. AppKit adds one item
+/// per open window to Window, titled by the window's tab in front.
 ///
 /// Shortcuts come from the live keymap ([`crate::keys::keymap`]), so each
 /// key sits on its menu item and never falls through to a macOS default.
@@ -29,10 +27,15 @@ pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
             MenuItem::action(format!("About {APP_NAME}"), About),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(format!("Hide {APP_NAME}"), Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
         ]),
@@ -49,10 +52,16 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
+            MenuItem::action("Find…", Find),
             MenuItem::action("Next Match", FindNext),
             MenuItem::action("Previous Match", FindPrev),
+            MenuItem::separator(),
+            MenuItem::action("Clear Buffer", ClearBuffer),
         ]),
         Menu::new("View").items([
+            MenuItem::action("Command Palette", ToggleCommandPalette),
+            MenuItem::action("Projects…", ToggleProjects),
+            MenuItem::separator(),
             MenuItem::action("Split Right", SplitRight),
             MenuItem::action("Split Down", SplitDown),
             MenuItem::separator(),
@@ -72,6 +81,12 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Close", CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
+        ]),
+        Menu::new("Help").items([
+            MenuItem::action("What's New", ShowWhatsNew),
+            MenuItem::separator(),
+            MenuItem::action(format!("{APP_NAME} Website"), OpenWebsite),
+            MenuItem::action("GitHub Issues", OpenIssues),
         ]),
     ]
 }

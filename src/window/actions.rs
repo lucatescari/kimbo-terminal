@@ -13,12 +13,12 @@ use crate::term_view::find_bar::{CloseFind, FindNext, FindPrev};
 use crate::term_view::FindStep;
 use crate::KimboWindow;
 use crate::{
-    ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
-    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, ReopenClosedTab,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
-    ZoomWindow,
+    CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown,
+    FocusPaneLeft, FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab,
+    OpenSettings, OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit,
+    ReopenClosedTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
+    SelectTab7, SelectTab8, SelectTab9, ShowWhatsNew, SplitDown, SplitRight, ToggleCommandPalette,
+    ToggleFullscreen, ToggleProjects, ZoomWindow,
 };
 
 type Root = Stateful<Div>;
@@ -109,6 +109,19 @@ impl KimboWindow {
         .on_action(cx.listener(|this, _: &OpenSettingsKeybinds, window, cx| {
             this.open_settings(Some(SettingsPage::Keybinds), window, cx)
         }))
+        // The result shows in About. A check or a download that runs goes
+        // on, as About's own button is off meanwhile.
+        .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
+            this.open_settings(Some(SettingsPage::About), window, cx);
+            if !crate::updater::state::status(cx).busy() {
+                crate::updater::state::check(cx, true);
+            }
+        }))
+        .when(crate::release_notes::available(cx), |root| {
+            root.on_action(|_: &ShowWhatsNew, window, cx| {
+                crate::release_notes::open_latest(window.window_handle(), cx)
+            })
+        })
     }
 
     /// Opening, closing and switching tabs. Closing the pane sits here too, as
@@ -195,6 +208,8 @@ fn hold_shortcuts(root: Root, cx: &mut Context<KimboWindow>) -> Root {
         OpenSettingsAppearance,
         OpenSettingsFont,
         OpenSettingsKeybinds,
+        CheckForUpdates,
+        ShowWhatsNew,
         SplitRight,
         SplitDown,
         FocusPaneUp,
