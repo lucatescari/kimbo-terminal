@@ -981,6 +981,44 @@ fn killer_ends_the_shell_without_the_session() {
     );
 }
 
+/// Whether `pid` is gone for this process: exited and reaped. Only looks,
+/// unlike `is_alive`, which would reap it itself.
+fn is_reaped(pid: u32) -> bool {
+    // SAFETY: `siginfo_t` is plain integers and unions of them, for which all-zero bytes are a
+    // valid value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a valid, writable `siginfo_t` that lives past the call.
+    let ret = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    ret == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
+}
+
+/// A shell that cannot finish exiting until the terminal goes away, because
+/// its output was never read, is still reaped once it does.
+#[test]
+#[serial(pty)]
+fn kill_tree_reaps_a_shell_that_exits_late() {
+    let home = temp_home("reap");
+    let script = "trap '' HUP; while :; do echo unread; done";
+    let session = PtySession::with_options(plain_sh(&home, vec!["/bin/sh", "-c", script])).unwrap();
+    let pid = session.pid();
+    std::thread::sleep(Duration::from_millis(300));
+    session.kill_tree();
+    std::thread::sleep(Duration::from_millis(600));
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !is_reaped(pid) {
+        assert!(Instant::now() < deadline, "shell {pid} was not reaped");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 /// `try_write` never blocks: into a program that is not reading, it takes
 /// what the tty's input queue holds, then reports `WouldBlock`. How much
 /// that is depends on the OS (a few KiB on macOS; Linux buffers up to

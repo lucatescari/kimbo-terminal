@@ -652,11 +652,7 @@ impl PtyKiller {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(150));
             session_kill(shell_pid, libc::SIGKILL);
-            // SAFETY: `waitpid` takes a pid and a null status pointer, which is allowed, so no
-            // memory is accessed.
-            unsafe {
-                libc::waitpid(shell_pid, std::ptr::null_mut(), libc::WNOHANG);
-            }
+            reap(shell_pid);
         });
         log::info!(
             "kill_tree: shell_pid={} (SIGHUP → SIGKILL 150ms)",
@@ -678,6 +674,21 @@ impl Drop for PtySession {
         // to exit.
         if !self.killed.load(Ordering::SeqCst) {
             self.kill_tree();
+        }
+    }
+}
+
+/// Waits until our child `pid` has exited and takes it out of the process
+/// table. Blocks: even after SIGKILL a shell can take until its terminal is
+/// closed to finish exiting.
+#[cfg(unix)]
+fn reap(pid: libc::pid_t) {
+    loop {
+        // SAFETY: `waitpid` takes a pid and a null status pointer, which is allowed, so no
+        // memory is accessed.
+        let ret = unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+        if ret >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return;
         }
     }
 }

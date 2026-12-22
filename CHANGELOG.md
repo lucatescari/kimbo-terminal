@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - New tabs, splits and relative links go by the folder your shell is really in. Text shown in the terminal, for example from another machine, can no longer choose it. Inside tmux or a shell started in another shell, a new tab now opens in the folder of the outer shell.
 
+### Fixed
+
+- Closing a pane while its program prints a lot can no longer leave a dead entry in the list of processes until Kimbo quits.
+
 ## 2.2.1 - 2026-12-22
 
 ### Added
