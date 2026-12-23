@@ -1,11 +1,11 @@
 //! The palette's pure model: the commands, their ranking, the project
-//! ranking, counts, modes and paths. Nothing
-//! here touches gpui state or the disk; the view (`palette/mod.rs`) reads
+//! ranking, counts, modes and paths. Nothing here touches gpui state or the disk; the view (`palette/mod.rs`) reads
 //! live chords and hands the result back to the window.
 //!
 //! The palette keeps no usage history (no recent or most used order),
 //! so nothing here is stored.
 
+use kimbo_core::matching::rank;
 use kimbo_core::workspace::TabId;
 use std::path::{Path, PathBuf};
 
@@ -433,14 +433,6 @@ pub fn score_command(label: &str, keywords: &[&str], hint: &str, q: &str) -> u32
         return 20;
     }
     0
-}
-
-/// The indices of `scores` above 0, best first; equal scores keep their
-/// input order.
-pub fn rank(scores: &[u32]) -> Vec<usize> {
-    let mut hits: Vec<usize> = (0..scores.len()).filter(|&i| scores[i] > 0).collect();
-    hits.sort_by(|&a, &b| scores[b].cmp(&scores[a]));
-    hits
 }
 
 /// A project the Projects mode lists.

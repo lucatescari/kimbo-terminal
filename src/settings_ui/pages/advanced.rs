@@ -6,27 +6,39 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, AnyElement, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel,
-    SharedString, Subscription, Window,
+    div, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel, SharedString,
+    Subscription, Window,
 };
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::cli::{CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
 use crate::notice::{self, Toast};
 use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 
-const SCROLLBACK_LABEL: &str = "Scrollback lines";
-const CONFIG: &str = "Config file";
-const RESET: &str = "Reset all settings";
-const CRASH: &str = "Send anonymous crash reports";
-const CLI_ROW: &str = "Command line tool";
+const SCROLLBACK_LABEL: Setting = Setting::new(
+    "Scrollback lines",
+    "How many lines Kimbo keeps in memory per pane.",
+);
+const CONFIG: Setting = Setting::new("Config file", "");
+const RESET: Setting = Setting::new(
+    "Reset all settings",
+    "Clears your preferences and applies the defaults.",
+);
+const CRASH: Setting = Setting::new("Send anonymous crash reports", "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.");
+const CLI_ROW: Setting = Setting::new("Command line tool", "");
+
+const PERFORMANCE_GROUP: Group = Group::new("Performance", &[&SCROLLBACK_LABEL]);
+const CONFIG_GROUP: Group = Group::new("Config", &[&CONFIG, &RESET]);
+const CLI_GROUP: Group = Group::new("Command line", &[&CLI_ROW]);
+const PRIVACY_GROUP: Group = Group::new("Privacy", &[&CRASH]);
 /// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
@@ -175,7 +187,7 @@ impl Advanced {
         let (min, max, step) = SCROLLBACK;
         let scrollback = cx.new(|cx| {
             NumberField::new(
-                SCROLLBACK_LABEL,
+                SCROLLBACK_LABEL.title,
                 min as f64,
                 max as f64,
                 step as f64,
@@ -206,15 +218,6 @@ impl Advanced {
     }
 }
 
-fn row(title: &'static str, description: Option<&'static str>, control: AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: description.map(Into::into),
-        code: None,
-        control,
-    }
-}
-
 impl PageBody for Advanced {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
@@ -240,7 +243,7 @@ impl PageBody for Advanced {
             "advanced-crash-reports",
             current.config.telemetry.enabled,
             false,
-            CRASH,
+            CRASH.title,
         )
         .track_focus(&self.crash_focus)
         .on_toggle(|on, window, cx| {
@@ -275,61 +278,22 @@ impl PageBody for Advanced {
             }
         };
         vec![
-            Section {
-                label: Some("Performance".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    SCROLLBACK_LABEL,
-                    Some("How many lines Kimbo keeps in memory per pane."),
-                    self.scrollback.clone().into_any_element(),
-                )],
-            },
-            Section {
-                label: Some("Config".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    Row {
-                        title: CONFIG.into(),
-                        description: None,
-                        code: Some(shown_path(settings::data(cx)).into()),
-                        control: open,
-                    },
-                    row(
-                        RESET,
-                        Some("Clears your preferences and applies the defaults."),
-                        reset,
-                    ),
-                ],
-            },
-            Section {
-                label: Some("Command line".into()),
-                body: None,
-                footer: None,
-                rows: vec![Row {
-                    title: CLI_ROW.into(),
-                    description: Some(
-                        format!(
-                            "Open folders in {} from any terminal with {CLI_NAME} <folder>.",
-                            crate::APP_NAME
-                        )
-                        .into(),
-                    ),
-                    code: Some(paths.status_text(cli_status).into()),
-                    control: cli_control,
-                }],
-            },
-            Section {
-                label: Some("Privacy".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    CRASH,
-                    Some("Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once."),
-                    crash,
-                )],
-            },
+            Section::new(PERFORMANCE_GROUP)
+                .rows(vec![Row::new(&SCROLLBACK_LABEL, self.scrollback.clone())]),
+            Section::new(CONFIG_GROUP).rows(vec![
+                Row::new(&CONFIG, open).code(shown_path(settings::data(cx))),
+                Row::new(&RESET, reset),
+            ]),
+            Section::new(CLI_GROUP).rows(vec![Row::new(&CLI_ROW, cli_control)
+                .describe(Some(
+                    format!(
+                        "Open folders in {} from any terminal with {CLI_NAME} <folder>.",
+                        crate::APP_NAME
+                    )
+                    .into(),
+                ))
+                .code(paths.status_text(cli_status))]),
+            Section::new(PRIVACY_GROUP).rows(vec![Row::new(&CRASH, crash)]),
         ]
     }
 
@@ -341,16 +305,19 @@ impl PageBody for Advanced {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         vec![
-            (SCROLLBACK_LABEL.into(), self.scrollback.focus_handle(cx)),
+            (
+                SCROLLBACK_LABEL.title.into(),
+                self.scrollback.focus_handle(cx),
+            ),
             ("Open in editor".into(), self.open_focus.clone()),
             ("Reset…".into(), self.reset_focus.clone()),
         ]
         .into_iter()
         .chain(
             (self.cli.borrow().status != CliStatus::Foreign)
-                .then(|| (CLI_ROW.into(), self.cli_focus.clone())),
+                .then(|| (CLI_ROW.title.into(), self.cli_focus.clone())),
         )
-        .chain([(CRASH.into(), self.crash_focus.clone())])
+        .chain([(CRASH.title.into(), self.crash_focus.clone())])
         .collect()
     }
 
@@ -358,9 +325,11 @@ impl PageBody for Advanced {
     /// row shows.
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
-            SCROLLBACK_LABEL => Some(self.scrollback.read(cx).text(cx)),
-            CONFIG => Some(shown_path(settings::data(cx))),
-            CLI_ROW => Some(CliPaths::of(cx).status_text(self.cli.borrow().status)),
+            label if SCROLLBACK_LABEL.is(label) => Some(self.scrollback.read(cx).text(cx)),
+            label if CONFIG.is(label) => Some(shown_path(settings::data(cx))),
+            label if CLI_ROW.is(label) => {
+                Some(CliPaths::of(cx).status_text(self.cli.borrow().status))
+            }
             _ => None,
         }
     }

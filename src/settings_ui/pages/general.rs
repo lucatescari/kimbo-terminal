@@ -6,24 +6,66 @@ use std::path::Path;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::settings::model::{detect_shell, shell_path, OpenOnLaunch, ShellChoice};
 use crate::settings::{self, model::Settings};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::{SettingsEvent, SettingsView};
 use crate::ui::{button, switch, ButtonKind, Select, SelectEvent};
 
-const OPEN_ON_LAUNCH: &str = "Open on launch";
-const DEFAULT_SHELL: &str = "Default shell";
-const CONFIRM_QUIT: &str = "Confirm before quitting with active panes";
-const SHOW_WELCOME: &str = "Show welcome on startup";
-const PREVIEW_WELCOME: &str = "Preview welcome popup";
-const BELL_VISUAL: &str = "Flash on bell";
-const BELL_SOUND: &str = "Play sound on bell";
-const NOTIFY_PROGRAMS: &str = "Notifications from programs";
-const PROGRAMS_COPY: &str = "Let programs copy to the clipboard";
-const OPTION_AS_ALT: &str = "Option key sends Alt";
-const CONFIRM_PASTE: &str = "Ask before pasting several lines";
-const MARKDOWN_READER: &str = "Read Markdown files in Kimbo";
+const OPEN_ON_LAUNCH: Setting = Setting::new("Open on launch", "What Kimbo does when you open it.");
+const DEFAULT_SHELL: Setting = Setting::new("Default shell", "Detected at ");
+const CONFIRM_QUIT: Setting = Setting::new(
+    "Confirm before quitting with active panes",
+    "Asks before closing a window with running processes.",
+);
+const SHOW_WELCOME: Setting = Setting::new(
+    "Show welcome on startup",
+    "Show the keyboard-shortcut intro when Kimbo launches.",
+);
+const PREVIEW_WELCOME: Setting = Setting::new(
+    "Preview welcome popup",
+    "Opens the first-run popup right now.",
+);
+const BELL_VISUAL: Setting = Setting::new(
+    "Flash on bell",
+    "Briefly flash the pane when a BEL character (0x07) is received.",
+);
+const BELL_SOUND: Setting = Setting::new(
+    "Play sound on bell",
+    "Play a short beep when a BEL character is received.",
+);
+const NOTIFY_PROGRAMS: Setting = Setting::new(
+    "Notifications from programs",
+    "When a program in a pane you are not looking at sends one, such as a build that is done.",
+);
+const PROGRAMS_COPY: Setting = Setting::new("Let programs copy to the clipboard", "For tmux, Vim and other programs, also over SSH. Kimbo tells you when a pane you are not looking at copies.");
+const OPTION_AS_ALT: Setting = Setting::new("Option key sends Alt", "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.");
+const CONFIRM_PASTE: Setting = Setting::new(
+    "Ask before pasting several lines",
+    "Only when the program in the pane would run each line right away.",
+);
+const MARKDOWN_READER: Setting = Setting::new(
+    "Read Markdown files in Kimbo",
+    "⌘-click a Markdown file to read it beside the terminal. Off, it opens in your default app.",
+);
+
+const BELL_GROUP: Group = Group::new(
+    "Bell and notifications",
+    &[&BELL_VISUAL, &BELL_SOUND, &NOTIFY_PROGRAMS, &PROGRAMS_COPY],
+);
+const KEYBOARD_GROUP: Group = Group::new("Keyboard", &[&OPTION_AS_ALT, &CONFIRM_PASTE]);
+const FILES_GROUP: Group = Group::new("Files", &[&MARKDOWN_READER]);
+const STARTUP_GROUP: Group = Group::new(
+    "Startup",
+    &[
+        &OPEN_ON_LAUNCH,
+        &DEFAULT_SHELL,
+        &CONFIRM_QUIT,
+        &SHOW_WELCOME,
+        &PREVIEW_WELCOME,
+    ],
+);
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {
@@ -66,7 +108,7 @@ impl General {
         let current = settings::current(cx).clone();
         let open_on_launch = cx.new(|cx| {
             Select::new(
-                OPEN_ON_LAUNCH,
+                OPEN_ON_LAUNCH.title,
                 options(&[
                     ("last", "Restore last session"),
                     ("home", "Home directory"),
@@ -78,7 +120,7 @@ impl General {
         });
         let shell = cx.new(|cx| {
             Select::new(
-                DEFAULT_SHELL,
+                DEFAULT_SHELL.title,
                 options(&[
                     ("zsh", "zsh"),
                     ("bash", "bash"),
@@ -124,110 +166,88 @@ impl General {
 
 impl General {
     fn bell(&self, current: &Settings) -> Section {
-        Section {
-                label: Some("Bell and notifications".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        BELL_VISUAL,
-                        "Briefly flash the pane when a BEL character (0x07) is received.",
-                        setting_switch(
-                            "general-bell-visual",
-                            BELL_VISUAL,
-                            current.prefs.bell_visual,
-                            &self.bell_visual_focus,
-                            |s, on| s.prefs.bell_visual = on,
-                        ),
-                    ),
-                    row(
-                        BELL_SOUND,
-                        "Play a short beep when a BEL character is received.",
-                        setting_switch(
-                            "general-bell-sound",
-                            BELL_SOUND,
-                            current.prefs.bell_sound,
-                            &self.bell_sound_focus,
-                            |s, on| s.prefs.bell_sound = on,
-                        ),
-                    ),
-                    row(
-                        NOTIFY_PROGRAMS,
-                        "When a program in a pane you are not looking at sends one, such as a build that is done.",
-                        setting_switch(
-                            "general-notify-programs",
-                            NOTIFY_PROGRAMS,
-                            current.prefs.notify_programs,
-                            &self.notify_programs_focus,
-                            |s, on| s.prefs.notify_programs = on,
-                        ),
-                    ),
-                    row(
-                        PROGRAMS_COPY,
-                        "For tmux, Vim and other programs, also over SSH. Kimbo tells you when a pane you are not looking at copies.",
-                        setting_switch(
-                            "general-programs-copy",
-                            PROGRAMS_COPY,
-                            current.prefs.programs_copy,
-                            &self.programs_copy_focus,
-                            |s, on| s.prefs.programs_copy = on,
-                        ),
-                    ),
-                ],
-            }
+        Section::new(BELL_GROUP).rows(vec![
+            Row::new(
+                &BELL_VISUAL,
+                setting_switch(
+                    "general-bell-visual",
+                    BELL_VISUAL.title,
+                    current.prefs.bell_visual,
+                    &self.bell_visual_focus,
+                    |s, on| s.prefs.bell_visual = on,
+                ),
+            ),
+            Row::new(
+                &BELL_SOUND,
+                setting_switch(
+                    "general-bell-sound",
+                    BELL_SOUND.title,
+                    current.prefs.bell_sound,
+                    &self.bell_sound_focus,
+                    |s, on| s.prefs.bell_sound = on,
+                ),
+            ),
+            Row::new(
+                &NOTIFY_PROGRAMS,
+                setting_switch(
+                    "general-notify-programs",
+                    NOTIFY_PROGRAMS.title,
+                    current.prefs.notify_programs,
+                    &self.notify_programs_focus,
+                    |s, on| s.prefs.notify_programs = on,
+                ),
+            ),
+            Row::new(
+                &PROGRAMS_COPY,
+                setting_switch(
+                    "general-programs-copy",
+                    PROGRAMS_COPY.title,
+                    current.prefs.programs_copy,
+                    &self.programs_copy_focus,
+                    |s, on| s.prefs.programs_copy = on,
+                ),
+            ),
+        ])
     }
 
     fn keyboard(&self, current: &Settings) -> Section {
-        Section {
-            label: Some("Keyboard".into()),
-            body: None,
-            footer: None,
-            rows: vec![
-                row(
-                OPTION_AS_ALT,
-                "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.",
+        Section::new(KEYBOARD_GROUP).rows(vec![
+            Row::new(
+                &OPTION_AS_ALT,
                 setting_switch(
                     "general-option-as-alt",
-                    OPTION_AS_ALT,
+                    OPTION_AS_ALT.title,
                     current.prefs.option_as_alt,
                     &self.option_as_alt_focus,
                     |s, on| s.prefs.option_as_alt = on,
                 ),
             ),
-            row(
-                CONFIRM_PASTE,
-                "Only when the program in the pane would run each line right away.",
+            Row::new(
+                &CONFIRM_PASTE,
                 setting_switch(
                     "general-confirm-paste",
-                    CONFIRM_PASTE,
+                    CONFIRM_PASTE.title,
                     current.prefs.confirm_paste,
                     &self.confirm_paste_focus,
                     |s, on| s.prefs.confirm_paste = on,
                 ),
             ),
-            ],
-        }
+        ])
     }
 }
 
 impl General {
     fn files(&self, current: &Settings) -> Section {
-        Section {
-            label: Some("Files".into()),
-            body: None,
-            footer: None,
-            rows: vec![row(
-                MARKDOWN_READER,
-                "⌘-click a Markdown file to read it beside the terminal. Off, it opens in your default app.",
-                setting_switch(
-                    "general-markdown-reader",
-                    MARKDOWN_READER,
-                    current.prefs.markdown_reader,
-                    &self.markdown_reader_focus,
-                    |s, on| s.prefs.markdown_reader = on,
-                ),
-            )],
-        }
+        Section::new(FILES_GROUP).rows(vec![Row::new(
+            &MARKDOWN_READER,
+            setting_switch(
+                "general-markdown-reader",
+                MARKDOWN_READER.title,
+                current.prefs.markdown_reader,
+                &self.markdown_reader_focus,
+                |s, on| s.prefs.markdown_reader = on,
+            ),
+        )])
     }
 }
 
@@ -243,15 +263,6 @@ fn setting_switch(
         .track_focus(focus)
         .on_toggle(move |on, _, cx| settings::update(cx, |s| set(s, on)))
         .into_any_element()
-}
-
-fn row(title: &'static str, description: &'static str, control: gpui::AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: Some(description.into()),
-        code: None,
-        control,
-    }
 }
 
 impl PageBody for General {
@@ -273,51 +284,31 @@ impl PageBody for General {
         })
         .into_any_element();
         vec![
-            Section {
-                label: Some("Startup".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        OPEN_ON_LAUNCH,
-                        "What Kimbo does when you open it.",
-                        self.open_on_launch.clone().into_any_element(),
+            Section::new(STARTUP_GROUP).rows(vec![
+                Row::new(&OPEN_ON_LAUNCH, self.open_on_launch.clone()),
+                Row::new(&DEFAULT_SHELL, self.shell.clone()).code(shell),
+                Row::new(
+                    &CONFIRM_QUIT,
+                    setting_switch(
+                        "general-confirm-quit",
+                        CONFIRM_QUIT.title,
+                        current.prefs.confirm_quit,
+                        &self.confirm_quit_focus,
+                        |s, on| s.prefs.confirm_quit = on,
                     ),
-                    Row {
-                        title: DEFAULT_SHELL.into(),
-                        description: Some("Detected at ".into()),
-                        code: Some(shell.into()),
-                        control: self.shell.clone().into_any_element(),
-                    },
-                    row(
-                        CONFIRM_QUIT,
-                        "Asks before closing a window with running processes.",
-                        setting_switch(
-                            "general-confirm-quit",
-                            CONFIRM_QUIT,
-                            current.prefs.confirm_quit,
-                            &self.confirm_quit_focus,
-                            |s, on| s.prefs.confirm_quit = on,
-                        ),
+                ),
+                Row::new(
+                    &SHOW_WELCOME,
+                    setting_switch(
+                        "general-show-welcome-on-startup",
+                        SHOW_WELCOME.title,
+                        current.config.welcome.show_on_startup,
+                        &self.show_welcome_focus,
+                        |s, on| s.config.welcome.show_on_startup = on,
                     ),
-                    row(
-                        SHOW_WELCOME,
-                        "Show the keyboard-shortcut intro when Kimbo launches.",
-                        setting_switch(
-                            "general-show-welcome-on-startup",
-                            SHOW_WELCOME,
-                            current.config.welcome.show_on_startup,
-                            &self.show_welcome_focus,
-                            |s, on| s.config.welcome.show_on_startup = on,
-                        ),
-                    ),
-                    row(
-                        PREVIEW_WELCOME,
-                        "Opens the first-run popup right now.",
-                        preview,
-                    ),
-                ],
-            },
+                ),
+                Row::new(&PREVIEW_WELCOME, preview),
+            ]),
             self.bell(&current),
             self.keyboard(&current),
             self.files(&current),
@@ -335,18 +326,27 @@ impl PageBody for General {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         vec![
-            (OPEN_ON_LAUNCH.into(), self.open_on_launch.focus_handle(cx)),
-            (DEFAULT_SHELL.into(), self.shell.focus_handle(cx)),
-            (CONFIRM_QUIT.into(), self.confirm_quit_focus.clone()),
-            (SHOW_WELCOME.into(), self.show_welcome_focus.clone()),
-            (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
-            (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
-            (BELL_SOUND.into(), self.bell_sound_focus.clone()),
-            (NOTIFY_PROGRAMS.into(), self.notify_programs_focus.clone()),
-            (PROGRAMS_COPY.into(), self.programs_copy_focus.clone()),
-            (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
-            (CONFIRM_PASTE.into(), self.confirm_paste_focus.clone()),
-            (MARKDOWN_READER.into(), self.markdown_reader_focus.clone()),
+            (
+                OPEN_ON_LAUNCH.title.into(),
+                self.open_on_launch.focus_handle(cx),
+            ),
+            (DEFAULT_SHELL.title.into(), self.shell.focus_handle(cx)),
+            (CONFIRM_QUIT.title.into(), self.confirm_quit_focus.clone()),
+            (SHOW_WELCOME.title.into(), self.show_welcome_focus.clone()),
+            (PREVIEW_WELCOME.title.into(), self.preview_focus.clone()),
+            (BELL_VISUAL.title.into(), self.bell_visual_focus.clone()),
+            (BELL_SOUND.title.into(), self.bell_sound_focus.clone()),
+            (
+                NOTIFY_PROGRAMS.title.into(),
+                self.notify_programs_focus.clone(),
+            ),
+            (PROGRAMS_COPY.title.into(), self.programs_copy_focus.clone()),
+            (OPTION_AS_ALT.title.into(), self.option_as_alt_focus.clone()),
+            (CONFIRM_PASTE.title.into(), self.confirm_paste_focus.clone()),
+            (
+                MARKDOWN_READER.title.into(),
+                self.markdown_reader_focus.clone(),
+            ),
         ]
     }
 }

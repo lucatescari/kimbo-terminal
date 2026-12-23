@@ -20,25 +20,29 @@
 //! sees a press, a move or the wheel.
 
 pub mod capture;
+mod content;
+mod nav;
+mod page;
 pub mod pages;
+mod setting;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, deferred, div, point, px, AnyElement, AnyView, App, Context, EventEmitter,
-    FocusHandle, Focusable, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Window,
+    actions, anchored, deferred, div, point, px, AnyView, App, Context, EventEmitter, FocusHandle,
+    Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Role, ScrollHandle, SharedString, Subscription, Window,
 };
 
 use crate::controls::{perform, WindowControl};
-use crate::look::metrics::{
-    LINE, RADIUS_DIALOG, RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV_WIDTH,
-    SETTINGS_ROW_STACK_BELOW, SETTINGS_WIDTH,
-};
-use crate::look::ui::{floating_layer, key_cap};
-use crate::look::{self, text, Icon, TokenKey};
-use crate::settings::{self, store::SettingsStore};
-use crate::ui::{self as widgets, nav_item, section_label, settings_row_code, Probe};
+use crate::look::metrics::{LINE, RADIUS_DIALOG, SETTINGS_HEIGHT, SETTINGS_WIDTH};
+use crate::look::ui::floating_layer;
+use crate::look::{self, TokenKey};
+use crate::settings::store::SettingsStore;
+use crate::ui::{self as widgets, Probe};
 use pages::PageBody;
+
+pub use content::{description_words, row_selector, rows_stack};
+pub use page::SettingsPage;
 
 /// The key context of the dialog's bindings
 /// ([`key_bindings`]).
@@ -79,20 +83,6 @@ pub const SCRIM_CLICK_SLOP: f32 = 4.0;
 /// The dialog keeps this far from the window's edges in a small window.
 pub const DIALOG_MARGIN: f32 = 16.0;
 
-const NAV_PAD_TOP: f32 = 20.0;
-const NAV_PAD_X: f32 = 12.0;
-const NAV_PAD_BOTTOM: f32 = 16.0;
-const NAV_GAP: f32 = 2.0;
-const NAV_HEAD_PAD_X: f32 = 10.0;
-const NAV_HEAD_PAD_BOTTOM: f32 = 12.0;
-const CLOSE_HEIGHT: f32 = 36.0;
-const CLOSE_GAP: f32 = 8.0;
-const CONTENT_PAD_Y: f32 = 32.0;
-const CONTENT_PAD_X: f32 = 40.0;
-const DESCRIPTION_MARGIN_TOP: f32 = 4.0;
-const DESCRIPTION_MARGIN_BOTTOM: f32 = 24.0;
-const SECTION_GAP: f32 = 28.0;
-
 /// The dialog's size in a window `w` x `h`: 920 x 640, less in a window
 /// too small for that with [`DIALOG_MARGIN`] around it.
 pub fn dialog_size(w: f32, h: f32) -> (f32, f32) {
@@ -100,118 +90,6 @@ pub fn dialog_size(w: f32, h: f32) -> (f32, f32) {
         SETTINGS_WIDTH.min(w - 2.0 * DIALOG_MARGIN).max(0.0),
         SETTINGS_HEIGHT.min(h - 2.0 * DIALOG_MARGIN).max(0.0),
     )
-}
-
-/// The nine pages, in the nav's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsPage {
-    General,
-    Appearance,
-    Font,
-    Workspaces,
-    Keybinds,
-    Kimbo,
-    ClaudeCode,
-    Advanced,
-    About,
-}
-
-impl SettingsPage {
-    pub const ALL: [SettingsPage; 9] = [
-        SettingsPage::General,
-        SettingsPage::Appearance,
-        SettingsPage::Font,
-        SettingsPage::Workspaces,
-        SettingsPage::Keybinds,
-        SettingsPage::Kimbo,
-        SettingsPage::ClaudeCode,
-        SettingsPage::Advanced,
-        SettingsPage::About,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            SettingsPage::General => "General",
-            SettingsPage::Appearance => "Appearance",
-            SettingsPage::Font => "Font",
-            SettingsPage::Workspaces => "Workspaces",
-            SettingsPage::Keybinds => "Keybinds",
-            SettingsPage::Kimbo => "Kimbo",
-            SettingsPage::ClaudeCode => "Claude Code",
-            SettingsPage::Advanced => "Advanced",
-            SettingsPage::About => "About",
-        }
-    }
-
-    /// The nav item's icon (the board's).
-    pub fn icon(self) -> Icon {
-        match self {
-            SettingsPage::General => Icon::SlidersVertical,
-            SettingsPage::Appearance => Icon::Theme,
-            SettingsPage::Font => Icon::Type,
-            SettingsPage::Workspaces => Icon::Layers,
-            SettingsPage::Keybinds => Icon::Keyboard,
-            SettingsPage::Kimbo => Icon::KimboTerminal,
-            SettingsPage::ClaudeCode => Icon::Spark,
-            SettingsPage::Advanced => Icon::Code,
-            SettingsPage::About => Icon::InfoCircle,
-        }
-    }
-
-    /// The page's heading (the label, except Kimbo's).
-    pub fn title(self) -> &'static str {
-        match self {
-            SettingsPage::Kimbo => "Kimbo widget",
-            other => other.label(),
-        }
-    }
-
-    /// The line under the heading (About has none).
-    pub fn description(self) -> Option<&'static str> {
-        Some(match self {
-            SettingsPage::General => "Window behaviour and startup preferences.",
-            SettingsPage::Appearance => "Themes, window chrome and notifications.",
-            SettingsPage::Font => "Controls the terminal font only.",
-            SettingsPage::Workspaces => {
-                "Group tabs by project. Auto-detection scans the directories below."
-            }
-            SettingsPage::Keybinds => {
-                "Click any shortcut to rebind it. Every shortcut must include ⌘."
-            }
-            SettingsPage::Kimbo => {
-                "The tiny helper overlay that reacts to your shell and surfaces agent activity."
-            }
-            SettingsPage::ClaudeCode => {
-                "Surface session info from claude in the pane chrome while it's running. All data is local, read from ~/.claude/ or claude auth status."
-            }
-            SettingsPage::Advanced => {
-                "Experimental flags and low-level behavior. Handle with care."
-            }
-            SettingsPage::About => return None,
-        })
-    }
-
-    /// The parts of the description drawn in Geist Mono (Claude Code's
-    /// `claude`, `~/.claude/` and `claude auth status`).
-    pub fn description_code(self) -> &'static [&'static str] {
-        match self {
-            SettingsPage::ClaudeCode => &["claude auth status", "~/.claude/", "claude"],
-            _ => &[],
-        }
-    }
-
-    /// Test lookup key of the page's nav item.
-    pub fn nav_selector(self) -> String {
-        format!(
-            "settings-nav-{}",
-            self.label().to_lowercase().replace(' ', "-")
-        )
-    }
-}
-
-/// Test lookup key of the page's row `ix` (in order, across sections).
-pub fn row_selector(ix: usize) -> String {
-    format!("settings-row-{ix}")
 }
 
 /// What the dialog asks its window to do.
@@ -439,268 +317,6 @@ impl SettingsView {
         }
         cx.stop_propagation();
     }
-
-    fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look::current(cx).clone();
-        let density = settings::current(cx).prefs.density;
-        let items: Vec<AnyElement> = SettingsPage::ALL
-            .iter()
-            .map(|&page| {
-                let selector = page.nav_selector();
-                nav_item(
-                    SharedString::from(selector.clone()),
-                    page.icon(),
-                    page.label(),
-                    page == self.page,
-                    density,
-                )
-                // `nav_item`'s `Role::Tab`, not `Link`: AccessKit's macOS
-                // adapter drops `selected` on links, and VoiceOver must
-                // hear which page is current.
-                .debug_selector({
-                    let selector = selector.clone();
-                    move || selector.clone()
-                })
-                .probe(selector.clone())
-                .on_click(cx.listener(move |this, _, window, cx| this.set_page(page, window, cx)))
-                .into_any_element()
-            })
-            .collect();
-        let close = div()
-            .id("settings-close")
-            .debug_selector(|| "settings-close".into())
-            .probe("settings-close")
-            .role(Role::Button)
-            .aria_label("Close")
-            .track_focus(&self.close_focus)
-            .tab_index(0)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(CLOSE_GAP))
-            .h(px(CLOSE_HEIGHT))
-            .rounded(px(RADIUS_PILL))
-            .hover(|s| s.bg(look.color(TokenKey::Hover)))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(RADIUS_PILL))
-                    .border(px(LINE))
-                    .border_color(look.color(TokenKey::LineStrong)),
-            )
-            .child(
-                text::desc(div())
-                    .text_color(look.color(TokenKey::Fg2))
-                    .child("Close"),
-            )
-            .child(key_cap("esc"))
-            .cursor(crate::ui::cursor::control(false))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Dismiss)));
-        div()
-            .id("settings-nav")
-            .debug_selector(|| "settings-nav".into())
-            .probe("settings-nav")
-            .role(Role::Navigation)
-            .aria_label("Settings sections")
-            // After the page's controls in the Tab order; itself no stop.
-            .tab_index(1)
-            .tab_stop(false)
-            .tab_group()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(SETTINGS_NAV_WIDTH))
-            .h_full()
-            .min_h_0()
-            .pt(px(NAV_PAD_TOP))
-            .px(px(NAV_PAD_X))
-            .pb(px(NAV_PAD_BOTTOM))
-            // gpui clips the dialog's children to a square, not to its
-            // rounded corners: the nav's fill takes the dialog's inner
-            // curve on its left, or its corners show square.
-            .rounded_l(px(RADIUS_DIALOG - LINE))
-            .bg(look.color(TokenKey::Chrome))
-            .border_r(px(LINE))
-            .border_color(look.color(TokenKey::Line))
-            .child(
-                text::desc(div())
-                    .flex_none()
-                    .font_weight(FontWeight::MEDIUM)
-                    .px(px(NAV_HEAD_PAD_X))
-                    .pb(px(NAV_HEAD_PAD_BOTTOM))
-                    .text_color(look.color(TokenKey::Fg2))
-                    .child("Settings"),
-            )
-            // The items scroll above the pinned Close button when the
-            // dialog is short.
-            .child(
-                div()
-                    .id("settings-nav-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(NAV_GAP))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.nav_scroll)
-                    .children(items),
-            )
-            .child(div().flex_none().h(px(NAV_GAP)))
-            .child(close)
-    }
-
-    fn content(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look::current(cx).clone();
-        let stacked = rows_stack(width);
-        let density = settings::current(cx).prefs.density;
-        let title = self.page.title();
-        self.heading_shown = title.into();
-        let mut row_ix = 0;
-        let sections = self.body.sections(cx);
-        self.rows_shown = sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .map(|r| {
-                let description = match (&r.description, &r.code) {
-                    (Some(d), Some(c)) => Some(format!("{d}{c}").into()),
-                    (d, c) => d.clone().or_else(|| c.clone()),
-                };
-                (r.title.clone(), description)
-            })
-            .collect();
-        self.sections_shown = sections.iter().filter_map(|s| s.label.clone()).collect();
-        let mut children: Vec<AnyElement> = Vec::new();
-        children.push(
-            text::heading(div())
-                .id("settings-heading")
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(title)
-                .text_color(look.color(TokenKey::Fg))
-                .child(title)
-                .into_any_element(),
-        );
-        if let Some(description) = self.page.description() {
-            // Word by word, so the code spans wrap with the text.
-            let words = description_words(description, self.page.description_code());
-            children.push(
-                text::body(div())
-                    .debug_selector(|| "settings-description".into())
-                    .mt(px(DESCRIPTION_MARGIN_TOP))
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .text_color(look.color(TokenKey::Fg2))
-                    .children(words.into_iter().map(|(word, code)| {
-                        if code {
-                            text::mono(div())
-                                .text_color(look.color(TokenKey::Fg))
-                                .child(word)
-                                .into_any_element()
-                        } else {
-                            div().child(word).into_any_element()
-                        }
-                    }))
-                    .into_any_element(),
-            );
-        }
-        children.push(div().h(px(DESCRIPTION_MARGIN_BOTTOM)).into_any_element());
-        for (s, section) in sections.into_iter().enumerate() {
-            let count = section.rows.len();
-            let mut el = div()
-                .flex()
-                .flex_col()
-                .when(s > 0, |el| el.mt(px(SECTION_GAP)));
-            if let Some(label) = section.label {
-                el = el.child(section_label(label));
-            }
-            if let Some(body) = section.body {
-                el = el.child(body);
-            }
-            for (r, row) in section.rows.into_iter().enumerate() {
-                let ix = row_ix;
-                row_ix += 1;
-                el = el.child(
-                    settings_row_code(
-                        row.title,
-                        row.description,
-                        row.code,
-                        row.control,
-                        r + 1 == count,
-                        density,
-                        stacked,
-                    )
-                    .debug_selector(move || row_selector(ix))
-                    .probe(row_selector(ix)),
-                );
-            }
-            if let Some(footer) = section.footer {
-                el = el.child(footer);
-            }
-            children.push(el.into_any_element());
-        }
-        div()
-            .id("settings-content")
-            .debug_selector(|| "settings-content".into())
-            .probe_scrolling("settings-content", &self.content_scroll)
-            // First in the Tab order.
-            .tab_group()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .py(px(CONTENT_PAD_Y))
-            .px(px(CONTENT_PAD_X))
-            // An inner column that never shrinks: in the scrolling column a
-            // long page (Keybinds) otherwise squeezed its children to fit,
-            // and the gap under the description went to zero.
-            .child(div().flex().flex_col().flex_none().children(children))
-    }
-}
-
-/// Whether a dialog `width` wide stacks its rows: its content (the
-/// dialog less the nav and the content's side padding) is narrower than
-/// [`SETTINGS_ROW_STACK_BELOW`].
-pub fn rows_stack(width: f32) -> bool {
-    width - SETTINGS_NAV_WIDTH - 2.0 * CONTENT_PAD_X < SETTINGS_ROW_STACK_BELOW
-}
-
-/// `description` cut into the pieces it wraps at, each with whether it is
-/// one of `code` (a code span stays whole). A piece keeps its trailing
-/// space, so the pieces drawn side by side read as the sentence.
-pub fn description_words(description: &str, code: &[&str]) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
-    let mut rest = description;
-    while !rest.is_empty() {
-        // The next code span: the earliest match, the longest at a tie.
-        let next = code
-            .iter()
-            .filter_map(|c| rest.find(c).map(|at| (at, *c)))
-            .min_by_key(|(at, c)| (*at, std::cmp::Reverse(c.len())));
-        let (plain, span) = match next {
-            Some((at, c)) => (&rest[..at], Some(c)),
-            None => (rest, None),
-        };
-        for word in plain.split_inclusive(' ') {
-            out.push((word.to_string(), false));
-        }
-        let Some(c) = span else { break };
-        rest = &rest[plain.len() + c.len()..];
-        // The text right after the span (a "." or a space) stays with it.
-        let tail = rest.find(' ').map_or(rest.len(), |i| i + 1);
-        out.push((c.to_string(), true));
-        if tail > 0 {
-            out.push((rest[..tail].to_string(), false));
-        }
-        rest = &rest[tail..];
-    }
-    out
 }
 
 fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
@@ -806,61 +422,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_stack_only_in_a_narrow_dialog() {
-        // 920 wide: 620 of content, rows side by side.
-        assert!(!rows_stack(dialog_size(1280.0, 800.0).0));
-        // The narrowest window: 568 wide, 268 of content, rows stacked.
-        assert!(rows_stack(dialog_size(600.0, 400.0).0));
-        assert!(!rows_stack(220.0 + 80.0 + 440.0));
-        assert!(rows_stack(220.0 + 80.0 + 439.0));
-    }
-
-    #[test]
     fn dialog_size_fits_the_window() {
         assert_eq!(dialog_size(1280.0, 800.0), (920.0, 640.0));
         assert_eq!(dialog_size(600.0, 400.0), (568.0, 368.0));
-    }
-
-    #[test]
-    fn pages_in_order_with_labels_and_selectors() {
-        let labels: Vec<&str> = SettingsPage::ALL.iter().map(|p| p.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "General",
-                "Appearance",
-                "Font",
-                "Workspaces",
-                "Keybinds",
-                "Kimbo",
-                "Claude Code",
-                "Advanced",
-                "About"
-            ]
-        );
-        assert_eq!(
-            SettingsPage::ClaudeCode.nav_selector(),
-            "settings-nav-claude-code"
-        );
-        assert_eq!(SettingsPage::Kimbo.title(), "Kimbo widget");
-        assert_eq!(SettingsPage::About.description(), None);
-    }
-
-    #[test]
-    fn description_words_keep_code_spans_whole() {
-        let page = SettingsPage::ClaudeCode;
-        let words = description_words(page.description().unwrap(), page.description_code());
-        let code: Vec<&str> = words
-            .iter()
-            .filter(|(_, c)| *c)
-            .map(|(w, _)| w.as_str())
-            .collect();
-        assert_eq!(code, ["claude", "~/.claude/", "claude auth status"]);
-        let joined: String = words.iter().map(|(w, _)| w.as_str()).collect();
-        assert_eq!(joined, page.description().unwrap());
-        assert_eq!(
-            description_words("a b", &[]),
-            [("a ".to_string(), false), ("b".to_string(), false)]
-        );
     }
 }

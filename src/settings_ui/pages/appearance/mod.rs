@@ -13,33 +13,59 @@ mod grid;
 pub(super) use grid::{GRID_COLUMNS, GRID_GAP, PREVIEW_HEIGHT, PREVIEW_RADIUS};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subscription, Window};
+use gpui::{App, Context, FocusHandle, Focusable, SharedString, Subscription, Window};
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::look;
 use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{chips, switch, Select, SelectEvent, Slider, SliderEvent};
 use gallery::Gallery;
 use grid::{Grid, THEME};
 
-const DENSITY: &str = "Density";
+const DENSITY: Setting = Setting::new("Density", "Affects padding and row heights in Settings.");
 /// The Dock icon row (new in Kimbo 2).
-pub(crate) const APP_ICON: &str = "App icon";
+const APP_ICON: Setting = Setting::new("App icon", APP_ICON_DESC);
 /// The App icon row's note.
 pub(crate) const APP_ICON_DESC: &str =
     "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open.";
 /// The single pane border switch (new in Kimbo 2).
-pub(crate) const PANE_BORDER: &str = "Border around a single pane";
+const PANE_BORDER: Setting = Setting::new(
+    "Border around a single pane",
+    "Outlines the focused pane even when the tab has only one.",
+);
 /// The fitted tabs switch (new in Kimbo 2).
-pub(crate) const FIT_TABS: &str = "Fit tabs to their titles";
+const FIT_TABS: Setting = Setting::new(
+    "Fit tabs to their titles",
+    "Makes each tab only as wide as its title needs, never wider than now.",
+);
 /// The window opacity slider.
-const OPACITY: &str = "Background opacity";
-const TRANSPARENT_BLACK: &str = "Transparent black background";
-const CURSOR_STYLE: &str = "Cursor style";
-const CURSOR_BLINK: &str = "Cursor blink";
-const POSITION: &str = "Notification position";
+const OPACITY: Setting = Setting::new(
+    "Background opacity",
+    "Lower values make the window translucent.",
+);
+const TRANSPARENT_BLACK: Setting = Setting::new(
+    "Transparent black background",
+    "CLI tools that print on black render against the window instead of solid dark blocks.",
+);
+const CURSOR_STYLE: Setting = Setting::new("Cursor style", "");
+const CURSOR_BLINK: Setting = Setting::new("Cursor blink", "");
+const POSITION: Setting = Setting::new(
+    "Notification position",
+    "Where notifications appear in the window.",
+);
+
+const LOOK_GROUP: Group = Group::new(
+    "Appearance",
+    &[&DENSITY, &APP_ICON, &PANE_BORDER, &FIT_TABS],
+);
+const WINDOW_GROUP: Group = Group::new("Window", &[&OPACITY, &TRANSPARENT_BLACK]);
+const CURSOR_GROUP: Group = Group::new("Cursor", &[&CURSOR_STYLE, &CURSOR_BLINK]);
+const NOTIFICATIONS_GROUP: Group = Group::new("Notifications", &[&POSITION]);
+const THEME_GROUP: Group = Group::new(THEME, &[]);
+const GALLERY_GROUP: Group = Group::new(gallery::GALLERY, &[]);
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
 /// The cursor styles, as stored.
@@ -96,7 +122,7 @@ impl Appearance {
         let current = settings::current(cx).clone();
         let position = cx.new(|cx| {
             Select::new(
-                POSITION,
+                POSITION.title,
                 POSITIONS
                     .iter()
                     .map(|(v, l)| (SharedString::from(*v), SharedString::from(*l)))
@@ -107,7 +133,7 @@ impl Appearance {
         });
         let opacity = cx.new(|cx| {
             Slider::new(
-                OPACITY,
+                OPACITY.title,
                 0.0,
                 100.0,
                 1.0,
@@ -147,15 +173,6 @@ impl Appearance {
     }
 }
 
-fn row(title: &'static str, description: &'static str, control: AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: Some(description.into()),
-        code: None,
-        control,
-    }
-}
-
 impl Appearance {
     /// Density, then what is new in Kimbo 2: the app icon, the pane border
     /// and fitted tabs.
@@ -169,7 +186,7 @@ impl Appearance {
             ],
             current.prefs.density,
         )
-        .aria_label(DENSITY)
+        .aria_label(DENSITY.title)
         .on_select(|d, _, cx| settings::update(cx, |s| s.prefs.density = d))
         .into_any_element();
         let app_icon = chips(
@@ -181,14 +198,14 @@ impl Appearance {
             ],
             current.prefs.app_icon,
         )
-        .aria_label(APP_ICON)
+        .aria_label(APP_ICON.title)
         .on_select(|icon, _, cx| settings::update(cx, |s| s.prefs.app_icon = icon))
         .into_any_element();
         let pane_border = switch(
             "appearance-pane-border",
             current.prefs.pane_border_always,
             false,
-            PANE_BORDER,
+            PANE_BORDER.title,
         )
         .track_focus(&self.pane_border_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.pane_border_always = on))
@@ -197,34 +214,17 @@ impl Appearance {
             "appearance-fit-tabs",
             current.prefs.tabs_fit_titles,
             false,
-            FIT_TABS,
+            FIT_TABS.title,
         )
         .track_focus(&self.fit_tabs_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.tabs_fit_titles = on))
         .into_any_element();
-        Section {
-            label: Some("Appearance".into()),
-            body: None,
-            footer: None,
-            rows: vec![
-                row(
-                    DENSITY,
-                    "Affects padding and row heights in Settings.",
-                    density,
-                ),
-                row(APP_ICON, APP_ICON_DESC, app_icon),
-                row(
-                    PANE_BORDER,
-                    "Outlines the focused pane even when the tab has only one.",
-                    pane_border,
-                ),
-                row(
-                    FIT_TABS,
-                    "Makes each tab only as wide as its title needs, never wider than now.",
-                    fit_tabs,
-                ),
-            ],
-        }
+        Section::new(LOOK_GROUP).rows(vec![
+            Row::new(&DENSITY, density),
+            Row::new(&APP_ICON, app_icon),
+            Row::new(&PANE_BORDER, pane_border),
+            Row::new(&FIT_TABS, fit_tabs),
+        ])
     }
 
     fn window_section(&self, current: &Settings) -> Section {
@@ -232,28 +232,15 @@ impl Appearance {
             "appearance-transparent-black",
             current.prefs.transparent_black_bg,
             false,
-            TRANSPARENT_BLACK,
+            TRANSPARENT_BLACK.title,
         )
         .track_focus(&self.transparent_black_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.transparent_black_bg = on))
         .into_any_element();
-        Section {
-            label: Some("Window".into()),
-            body: None,
-            footer: None,
-            rows: vec![
-                row(
-                    OPACITY,
-                    "Lower values make the window translucent.",
-                    self.opacity.clone().into_any_element(),
-                ),
-                row(
-                    TRANSPARENT_BLACK,
-                    "CLI tools that print on black render against the window instead of solid dark blocks.",
-                    transparent_black,
-                ),
-            ],
-        }
+        Section::new(WINDOW_GROUP).rows(vec![
+            Row::new(&OPACITY, self.opacity.clone()),
+            Row::new(&TRANSPARENT_BLACK, transparent_black),
+        ])
     }
 
     fn cursor_section(&self, current: &Settings) -> Section {
@@ -266,7 +253,7 @@ impl Appearance {
             ],
             Style::of(&current.config.cursor.style),
         )
-        .aria_label(CURSOR_STYLE)
+        .aria_label(CURSOR_STYLE.title)
         .on_select(|style, _, cx| {
             settings::update(cx, |s| s.config.cursor.style = style.stored().into())
         })
@@ -275,30 +262,15 @@ impl Appearance {
             "appearance-cursor-blink",
             current.config.cursor.blink,
             false,
-            CURSOR_BLINK,
+            CURSOR_BLINK.title,
         )
         .track_focus(&self.cursor_blink_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.cursor.blink = on))
         .into_any_element();
-        Section {
-            label: Some("Cursor".into()),
-            body: None,
-            footer: None,
-            rows: vec![
-                Row {
-                    title: CURSOR_STYLE.into(),
-                    description: None,
-                    code: None,
-                    control: cursor_style,
-                },
-                Row {
-                    title: CURSOR_BLINK.into(),
-                    description: None,
-                    code: None,
-                    control: cursor_blink,
-                },
-            ],
-        }
+        Section::new(CURSOR_GROUP).rows(vec![
+            Row::new(&CURSOR_STYLE, cursor_style),
+            Row::new(&CURSOR_BLINK, cursor_blink),
+        ])
     }
 }
 
@@ -313,28 +285,10 @@ impl PageBody for Appearance {
             self.look_section(&current),
             self.window_section(&current),
             self.cursor_section(&current),
-            Section {
-                label: Some("Notifications".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    POSITION,
-                    "Where notifications appear in the window.",
-                    self.position.clone().into_any_element(),
-                )],
-            },
-            Section {
-                label: Some(THEME.into()),
-                body: Some(grid),
-                footer: None,
-                rows: Vec::new(),
-            },
-            Section {
-                label: Some(gallery::GALLERY.into()),
-                body: Some(gallery),
-                footer: None,
-                rows: Vec::new(),
-            },
+            Section::new(NOTIFICATIONS_GROUP)
+                .rows(vec![Row::new(&POSITION, self.position.clone())]),
+            Section::new(THEME_GROUP).body(grid),
+            Section::new(GALLERY_GROUP).body(gallery),
         ]
     }
 
@@ -357,15 +311,15 @@ impl PageBody for Appearance {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out = vec![
-            (PANE_BORDER.into(), self.pane_border_focus.clone()),
-            (FIT_TABS.into(), self.fit_tabs_focus.clone()),
-            (OPACITY.into(), self.opacity.focus_handle(cx)),
+            (PANE_BORDER.title.into(), self.pane_border_focus.clone()),
+            (FIT_TABS.title.into(), self.fit_tabs_focus.clone()),
+            (OPACITY.title.into(), self.opacity.focus_handle(cx)),
             (
-                TRANSPARENT_BLACK.into(),
+                TRANSPARENT_BLACK.title.into(),
                 self.transparent_black_focus.clone(),
             ),
-            (CURSOR_BLINK.into(), self.cursor_blink_focus.clone()),
-            (POSITION.into(), self.position.focus_handle(cx)),
+            (CURSOR_BLINK.title.into(), self.cursor_blink_focus.clone()),
+            (POSITION.title.into(), self.position.focus_handle(cx)),
         ];
         out.extend(self.grid.controls(cx));
         out.extend(self.gallery.controls());
@@ -386,9 +340,9 @@ impl PageBody for Appearance {
 
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
-            OPACITY => Some(self.opacity.read(cx).shown()),
+            label if OPACITY.is(label) => Some(self.opacity.read(cx).shown()),
             THEME => Some(look::current(cx).theme.slug.clone()),
-            POSITION => {
+            label if POSITION.is(label) => {
                 let value = self.position.read(cx).value();
                 POSITIONS
                     .iter()

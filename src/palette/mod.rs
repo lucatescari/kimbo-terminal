@@ -50,9 +50,10 @@ use crate::{
     SelectTab9, ToggleProjects,
 };
 use field::{QueryField, QueryFieldEvent};
+use kimbo_core::matching::rank;
 use kimbo_core::workspace::TabId;
 use model::{
-    clamp_selection, commands, count_text, filter_projects, rank, score_command, tilde, CommandRun,
+    clamp_selection, commands, count_text, filter_projects, score_command, tilde, CommandRun,
     OpenTab, PaletteCommand, PaletteMode, Project,
 };
 use projects::ProjectSource;
