@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.3.1 - 2026-12-23
+
 ### Added
 
 - Search in Settings. Press ⌘F there, or click the field at the top left, and type what you look for. It finds every setting, shortcut and theme, also by other words such as "dark mode" or "mute". Enter or a click takes you to it.

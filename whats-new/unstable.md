@@ -20,6 +20,12 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.3.1
+Kimbo: Looking for a setting? Just ask me!
+
+- Settings has a search. Press ⌘F there and type what you look for, also words like "dark mode" or "mute". Enter takes you to it.
+- A Markdown file now acts like a pane: ⌘W or Escape closes it, and ⌘ with an arrow key moves between it and your terminal.
+
 ## 2.3.0
 Kimbo: I learned to read! Show me a Markdown file.
 

@@ -2,6 +2,12 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.3.1
+Kimbo: Looking for a setting? Just ask me!
+
+- Settings has a search. Press ⌘F there and type what you look for, also words like "dark mode" or "mute". Enter takes you to it.
+- A Markdown file now acts like a pane: ⌘W or Escape closes it, and ⌘ with an arrow key moves between it and your terminal.
+
 ## 2.3.0
 Kimbo: I learned to read! Show me a Markdown file.
 
