@@ -79,9 +79,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("pagedown", PageDown, context),
         KeyBinding::new("space", PageDown, context),
         KeyBinding::new("home", ToStart, context),
-        KeyBinding::new("cmd-up", ToStart, context),
         KeyBinding::new("end", ToEnd, context),
-        KeyBinding::new("cmd-down", ToEnd, context),
     ]
 }
 

@@ -178,6 +178,44 @@ fn a_narrow_window_shows_only_the_document() {
     assert_eq!((reader.left(), reader.right()), (px(0.0), px(600.0)));
 }
 
+/// The outline is drawn around what has the keys.
+fn the_outline_follows_the_keys() {
+    let (mut cx, home) = app("reader-outline");
+    let window = window(&mut cx, WIDE);
+    let scale = scale_factor(&mut cx, window);
+    read(&mut cx, window, &home.join("plan.md"));
+    let reading = wait(&mut cx, window, "the document", |r| r.document().is_some());
+    save(&reading, "active");
+    window
+        .update(&mut cx, |root, window, cx| {
+            let pane = root.tabs().panes(0).active();
+            root.focus_pane(pane, window, cx)
+        })
+        .expect("window open");
+    cx.run_until_parked();
+    let typing = capture(&mut cx, window);
+    save(&typing, "inactive");
+
+    let reader = bounds(window, "reader");
+    let middle = reader.center().y;
+    let of_reader = gpui::point(reader.left() + px(0.5), middle);
+    let of_terminal = gpui::point(px(0.5), middle);
+    let inside = gpui::point(reader.left() + px(6.0), middle);
+    let ground = pixel(&reading, scale, inside);
+    assert_eq!(pixel(&typing, scale, inside), ground);
+    assert_ne!(pixel(&reading, scale, of_reader), ground);
+    assert_eq!(pixel(&typing, scale, of_reader), ground);
+    assert_eq!(
+        pixel(&typing, scale, of_terminal),
+        pixel(&reading, scale, of_reader),
+        "the same outline"
+    );
+    assert_ne!(
+        pixel(&reading, scale, of_terminal),
+        pixel(&typing, scale, of_terminal)
+    );
+}
+
 /// What is read stays in place while the file grows below it.
 fn a_growing_file_keeps_its_place() {
     let (mut cx, home) = app("reader-grows");
@@ -341,7 +379,7 @@ fn a_huge_file_draws_only_what_shows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         (
             "a_document_is_drawn_beside_the_terminal",
             a_document_is_drawn_beside_the_terminal,
@@ -350,6 +388,7 @@ fn main() -> ExitCode {
             "a_narrow_window_shows_only_the_document",
             a_narrow_window_shows_only_the_document,
         ),
+        ("the_outline_follows_the_keys", the_outline_follows_the_keys),
         (
             "a_growing_file_keeps_its_place",
             a_growing_file_keeps_its_place,

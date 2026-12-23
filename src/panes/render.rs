@@ -39,6 +39,8 @@ use gpui::{
     Div, Entity, ExternalPaths, FontWeight, MouseButton, Pixels, Point, Window,
 };
 
+use kimbo_core::reading::Stop;
+
 use super::{Node, Split, SplitDirection, SplitId};
 use crate::chrome::pane_head::pane_head;
 use crate::file_drop::drop_hint;
@@ -85,35 +87,66 @@ pub(crate) struct PaneOverlays {
     pub hud_shown: Rc<std::cell::RefCell<std::collections::HashMap<super::PaneId, Vec<String>>>>,
     /// How the focused pane's outline moves in this frame.
     pub ring: FocusRing,
-    /// The focused pane is outlined even when it is its tab's only pane
-    /// (the `paneBorderAlways` setting).
-    pub ring_always: bool,
 }
 
-/// How the focused pane's outline is drawn in a frame: `serial` counts the
-/// moves of the focus (each move fades anew), `from` is the pane it left
-/// (it fades out there) and `animate` whether it fades at all.
+/// How the outline of what has the keys (`at`, a pane or the reader) is
+/// drawn in a frame: `outlined` whether there is one, `serial` counts the
+/// moves of the focus (each move fades anew), `from` is what it left (it
+/// fades out there) and `animate` whether it fades at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FocusRing {
+    pub at: Option<Stop>,
+    pub outlined: bool,
     pub serial: u64,
-    pub from: Option<super::PaneId>,
+    pub from: Option<Stop>,
     pub animate: bool,
 }
 
-/// The window's memory of the focused pane, from frame to frame, for
+impl FocusRing {
+    /// The outline over `stop`: there while it has the keys, fading in
+    /// after a move and out of what the focus left. `name` is its debug
+    /// selector.
+    pub(crate) fn over(&self, stop: Stop, name: String, look: &Look) -> Option<AnyElement> {
+        let into = self.at == Some(stop);
+        let leaving = self.animate && self.from == Some(stop);
+        if !self.outlined || !(into || leaving) {
+            return None;
+        }
+        let el = focus_ring(look).debug_selector(move || name);
+        if !self.animate {
+            return Some(el.into_any_element());
+        }
+        let label = if into {
+            "pane-ring-in"
+        } else {
+            "pane-ring-out"
+        };
+        Some(
+            el.with_animation(
+                gpui::ElementId::NamedInteger(label.into(), self.serial),
+                gpui::Animation::new(std::time::Duration::from_millis(PANE_RING_FADE_MS))
+                    .with_easing(gpui::ease_in_out),
+                move |el, t| el.opacity(if into { t } else { 1.0 - t }),
+            )
+            .into_any_element(),
+        )
+    }
+}
+
+/// The window's memory of what had the keys, from frame to frame, for
 /// [`FocusRing`].
 #[derive(Debug, Default)]
 pub(crate) struct FocusRingState {
-    /// The tab in front, its focused pane and whether it was outlined
+    /// The tab in front, what had its keys and whether that was outlined
     /// when last drawn.
-    seen: Option<(TabId, super::PaneId, bool)>,
+    seen: Option<(TabId, Stop, bool)>,
     ring: FocusRing,
 }
 
 impl FocusRingState {
-    /// The outline for a frame where pane `pane` of tab `tab` has the
-    /// focus and is `outlined` (its tab has more than one pane, or the
-    /// setting outlines a single pane too); `animate` is false with
+    /// The outline for a frame where `at` has the keys in tab `tab` and is
+    /// `outlined` (something is beside it, or the setting outlines a
+    /// single pane too); `animate` is false with
     /// reduced motion. A move within the tab fades the outline from the
     /// pane it left into the new one; a split that makes the outline
     /// appear fades it in; another tab coming to the front shows its
@@ -122,24 +155,27 @@ impl FocusRingState {
     pub(crate) fn observe(
         &mut self,
         tab: TabId,
-        pane: super::PaneId,
+        at: Stop,
         outlined: bool,
         animate: bool,
     ) -> FocusRing {
-        let split = outlined;
-        let now = (tab, pane, split);
+        let now = (tab, at, outlined);
         if self.seen == Some(now) {
             return self.ring;
         }
         let same_tab = self.seen.is_some_and(|(t, _, _)| t == tab);
         let from = self
             .seen
-            .filter(|&(t, p, was_split)| t == tab && p != pane && was_split && split)
-            .map(|(_, p, _)| p);
+            .filter(|&(t, was_at, was_outlined)| {
+                t == tab && was_at != at && was_outlined && outlined
+            })
+            .map(|(_, was_at, _)| was_at);
         self.ring = FocusRing {
+            at: Some(at),
+            outlined,
             serial: self.ring.serial + 1,
             from,
-            animate: animate && same_tab && split,
+            animate: animate && same_tab && outlined,
         };
         self.seen = Some(now);
         self.ring
@@ -299,6 +335,8 @@ impl Ctx<'_> {
     fn leaf(&self, id: super::PaneId) -> AnyElement {
         let panes = self.tabs.panes(self.ix);
         let focused_pane = panes.active() == id;
+        let stop = Stop::Pane(id);
+        let has_keys = self.tabs.stop(self.ix) == stop;
         let info = match self.info_override {
             Some(info) if focused_pane => Some(info.clone()),
             _ => self.tabs.pane_info_for(self.ix, id),
@@ -311,13 +349,13 @@ impl Ctx<'_> {
                 .w_full()
                 .child(pane_head(
                     info,
-                    self.window_active && focused_pane,
-                    focused_pane,
+                    self.window_active && has_keys,
+                    has_keys,
                     panes.pane_badge(id),
                     self.look,
                 ))
         });
-        let hud = self.hud(id, !focused_pane);
+        let hud = self.hud(id, !has_keys);
         // A bell's flash tints the terminal, under the head and the strip.
         let flash = panes.flash_until(id).map(|_| {
             let top = head.as_ref().map_or(0.0, |_| PANE_HEAD_HEIGHT)
@@ -350,8 +388,10 @@ impl Ctx<'_> {
             None
         }
         .map(|bar| self.find_overlay(bar));
-        let outlined = panes.len() > 1 || self.overlays.ring_always;
-        let ring = self.ring(id, focused_pane, outlined);
+        let ring = self
+            .overlays
+            .ring
+            .over(stop, format!("pane-ring-{}", id.0), self.look);
         div()
             .debug_selector(move || name)
             .relative()
@@ -402,44 +442,6 @@ impl Ctx<'_> {
             .children(drop)
             .children(find_bar)
             .into_any_element()
-    }
-
-    /// Leaf `id`'s outline: on the focused pane when it is `outlined`
-    /// (its tab has more than one pane, or the setting outlines a single
-    /// pane too), fading in after a move (and out of the pane the focus
-    /// left).
-    fn ring(&self, id: super::PaneId, focused: bool, outlined: bool) -> Option<AnyElement> {
-        if !outlined {
-            return None;
-        }
-        let ring = self.overlays.ring;
-        let name = format!("pane-ring-{}", id.0);
-        let fade = |into: bool| {
-            let key = name.clone();
-            let el = focus_ring(self.look).debug_selector(move || key);
-            if !ring.animate {
-                return el.into_any_element();
-            }
-            let label = if into {
-                "pane-ring-in"
-            } else {
-                "pane-ring-out"
-            };
-            el.with_animation(
-                gpui::ElementId::NamedInteger(label.into(), ring.serial),
-                gpui::Animation::new(std::time::Duration::from_millis(PANE_RING_FADE_MS))
-                    .with_easing(gpui::ease_in_out),
-                move |el, t| el.opacity(if into { t } else { 1.0 - t }),
-            )
-            .into_any_element()
-        };
-        if focused {
-            Some(fade(true))
-        } else if ring.animate && ring.from == Some(id) {
-            Some(fade(false))
-        } else {
-            None
-        }
     }
 
     /// The find bar over the bottom right of its leaf: [`FIND_BAR_RIGHT`]
@@ -703,7 +705,7 @@ mod tests {
     #[test]
     fn the_outline_fades_only_when_the_focus_moves() {
         let (a, b) = (TabId(1), TabId(2));
-        let (p, q) = (PaneId(1), PaneId(2));
+        let (p, q) = (Stop::Pane(PaneId(1)), Stop::Pane(PaneId(2)));
         let mut s = FocusRingState::default();
         let first = s.observe(a, p, false, true);
         assert!(!first.animate, "a single pane has no outline to fade");
@@ -722,11 +724,11 @@ mod tests {
         assert_eq!(moved.from, Some(q));
         assert!(moved.animate && moved.serial > split.serial);
         // Another tab in front: at once.
-        let other = s.observe(b, PaneId(7), true, true);
+        let other = s.observe(b, Stop::Pane(PaneId(7)), true, true);
         assert!(!other.animate && other.from.is_none());
         // Reduced motion: never animated.
-        let still = s.observe(b, PaneId(8), true, false);
+        let still = s.observe(b, Stop::Pane(PaneId(8)), true, false);
         assert!(!still.animate);
-        assert_eq!(still.from, Some(PaneId(7)));
+        assert_eq!(still.from, Some(Stop::Pane(PaneId(7))));
     }
 }

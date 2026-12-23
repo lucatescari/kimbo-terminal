@@ -426,6 +426,7 @@ impl Tabs {
         let target = tab.panes.active();
         let cwd = tab.panes.cwd(target, cx);
         let new = self.split_pane(ix, target, direction, cwd, None, window, cx)?;
+        self.tabs[ix].focus(new);
         self.dim_unfocused(ix, cx);
         self.focus_active(window, cx);
         cx.notify();

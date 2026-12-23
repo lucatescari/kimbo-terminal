@@ -75,6 +75,7 @@ pub use labels::DOT_REASON_MAX;
 /// shell.
 pub const CWD_POLL: Duration = Duration::from_secs(2);
 
+use kimbo_core::reading::Stop;
 use kimbo_core::tab_list::{HasTabId, TabList};
 pub use kimbo_core::workspace::TabId;
 
@@ -345,7 +346,7 @@ impl Tabs {
         let Some(tab) = self.tabs.front_mut() else {
             return;
         };
-        if !tab.panes.focus(pane) {
+        if !tab.focus(pane) {
             return;
         }
         self.note_watched(window.is_window_active());
@@ -408,17 +409,19 @@ impl Tabs {
     }
 
     /// Focuses the next (`forward`) or previous pane of the tab in front
-    /// in tree order, wrapping, for every ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑
-    /// and ⌘← back. One pane: nothing.
+    /// in tree order, then its reader, wrapping, for every ⌘ arrow: ⌘↓ and
+    /// ⌘→ forward, ⌘↑ and ⌘← back. One pane and no reader: nothing.
     pub fn focus_cycle<H: TabsHost>(
         &mut self,
         forward: bool,
         window: &mut Window,
         cx: &mut Context<H>,
     ) {
-        let next = self.tabs.front().and_then(|tab| tab.panes.cycle(forward));
-        if let Some(next) = next {
-            self.focus_pane(next, window, cx);
+        let next = self.tabs.front().and_then(|tab| tab.next_stop(forward));
+        match next {
+            Some(Stop::Pane(pane)) => self.focus_pane(pane, window, cx),
+            Some(Stop::Reader) => self.focus_reader(window, cx),
+            None => {}
         }
     }
 
@@ -591,29 +594,28 @@ impl Tabs {
     /// Makes `pane` the focused one of tab `ix`, for when the tab comes to
     /// the front: its old focused pane is then not taken as looked at.
     pub(crate) fn focus_ahead(&mut self, ix: usize, pane: PaneId, cx: &mut App) {
-        if self.tabs[ix].panes.focus(pane) {
+        if self.tabs[ix].focus(pane) {
             self.dim_unfocused(ix, cx);
         }
     }
 
-    /// Draws every pane of tab `ix` but its focused one dimmed (see
-    /// [`TerminalView::set_dimmed`]). Called whenever the tab's focused
-    /// pane changes, so rendering never has to change a view.
+    /// Draws every pane of tab `ix` but the one with the keys dimmed (see
+    /// [`TerminalView::set_dimmed`]). Called whenever that changes, so
+    /// rendering never has to change a view.
     fn dim_unfocused(&self, ix: usize, cx: &mut App) {
         let Some(tab) = self.tabs.get(ix) else {
             return;
         };
-        let focused = tab.panes.active();
+        let stop = tab.stop();
         for id in tab.panes.ids() {
             if let Some(view) = tab.panes.view(id) {
-                view.update(cx, |view, cx| view.set_dimmed(id != focused, cx));
+                view.update(cx, |view, cx| view.set_dimmed(stop != Stop::Pane(id), cx));
             }
         }
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut App) {
-        if let Some(view) = self.active_view() {
-            let focus = view.read(cx).focus_handle().clone();
+        if let Some(focus) = self.front_focus(cx) {
             window.focus(&focus, cx);
         }
     }

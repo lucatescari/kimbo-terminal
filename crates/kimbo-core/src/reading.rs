@@ -1,4 +1,29 @@
-//! How the reader and the terminals share a window's width.
+//! How the reader and the terminals share a tab: its width, and the keys.
+
+use crate::panes::{PaneId, PaneTree};
+
+/// What has the keys in a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Pane(PaneId),
+    Reader,
+}
+
+/// Where the keys go from `from` in a tab that shows the reader: through
+/// the panes of `tree` in order (or back), then the reader, and around.
+pub fn cycle(tree: &PaneTree, from: Stop, forward: bool) -> Option<Stop> {
+    let leaves = tree.leaves();
+    let (enter, leave) = if forward {
+        (leaves.first(), leaves.last())
+    } else {
+        (leaves.last(), leaves.first())
+    };
+    match from {
+        Stop::Reader => enter.copied().map(Stop::Pane),
+        Stop::Pane(id) if leave == Some(&id) => Some(Stop::Reader),
+        Stop::Pane(id) => tree.cycle(id, forward).map(Stop::Pane),
+    }
+}
 
 /// The reader's share of the width until the user drags its edge.
 pub const SHARE: f32 = 0.46;
@@ -23,6 +48,25 @@ pub fn share_at(total: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panes::{SplitDirection, SplitId};
+
+    #[test]
+    fn the_reader_comes_after_the_last_pane() {
+        let (a, b) = (PaneId(1), PaneId(2));
+        let mut tree = PaneTree::new(a);
+        let next = |tree: &PaneTree, from| cycle(tree, from, true);
+        let back = |tree: &PaneTree, from| cycle(tree, from, false);
+        assert_eq!(next(&tree, Stop::Pane(a)), Some(Stop::Reader));
+        assert_eq!(back(&tree, Stop::Pane(a)), Some(Stop::Reader));
+        assert_eq!(next(&tree, Stop::Reader), Some(Stop::Pane(a)));
+
+        assert!(tree.split(a, SplitDirection::Right, b, SplitId(1)));
+        assert_eq!(next(&tree, Stop::Pane(a)), Some(Stop::Pane(b)));
+        assert_eq!(next(&tree, Stop::Pane(b)), Some(Stop::Reader));
+        assert_eq!(next(&tree, Stop::Reader), Some(Stop::Pane(a)));
+        assert_eq!(back(&tree, Stop::Reader), Some(Stop::Pane(b)));
+        assert_eq!(back(&tree, Stop::Pane(a)), Some(Stop::Reader));
+    }
 
     #[test]
     fn both_sides_keep_room() {

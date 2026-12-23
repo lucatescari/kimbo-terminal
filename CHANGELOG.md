@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- A Markdown file you open with ⌘-click now acts like a pane. It has the keyboard at once, so ⌘W or Escape closes it and leaves your terminal alone. ⌘ with an arrow key moves between it and the terminals, and an outline shows which one is active. To go to the start or end of the page, press Home or End.
+
 ## 2.3.0 - 2026-12-22
 
 ### Added

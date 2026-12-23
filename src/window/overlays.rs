@@ -144,12 +144,9 @@ impl KimboWindow {
 
     /// Gives the keys to the focused pane of the tab in front (its cursor
     /// is solid again), or to the window when it has no terminal.
-    pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.tabs.active_view() {
-            Some(view) => {
-                let focus = view.read(cx).focus_handle().clone();
-                window.focus(&focus, cx);
-            }
+    pub(super) fn focus_front(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tabs.front_focus(cx) {
+            Some(focus) => window.focus(&focus, cx),
             None => window.focus(&self.focus_handle, cx),
         }
     }
@@ -167,7 +164,7 @@ impl KimboWindow {
                 let focus = dialog.focus_handle(cx);
                 window.focus(&focus, cx);
             }
-            None => self.focus_terminal(window, cx),
+            None => self.focus_front(window, cx),
         }
     }
 
@@ -176,8 +173,8 @@ impl KimboWindow {
     }
 
     /// Opens the command palette in `mode` (an open one switches to it).
-    /// Commands run in the focused pane of the tab in front, or on the
-    /// window when it has no terminal.
+    /// Commands run in what has the keys in the tab in front (a pane or
+    /// the reader), or on the window when it has no terminal.
     pub fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(palette) = self.palette() {
             palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
@@ -189,8 +186,7 @@ impl KimboWindow {
         self.mascot_event(KimboEvent::PaletteOpened, cx);
         let target = self
             .tabs
-            .active_view()
-            .map(|view| view.read(cx).focus_handle().clone())
+            .front_focus(cx)
             .unwrap_or_else(|| self.focus_handle.clone());
         let tabs = (0..self.tabs.len())
             .map(|ix| self.palette_tab(ix, cx))
@@ -243,7 +239,7 @@ impl KimboWindow {
         if self.overlays.palette.take().is_none() {
             return;
         }
-        self.focus_terminal(window, cx);
+        self.focus_front(window, cx);
         cx.notify();
     }
 
@@ -311,7 +307,7 @@ impl KimboWindow {
             cx.notify();
             return;
         }
-        self.focus_terminal(window, cx);
+        self.focus_front(window, cx);
         cx.notify();
     }
 
@@ -415,7 +411,7 @@ impl KimboWindow {
         if let Some(bar) = &self.find_bar {
             bar.update(cx, |bar, cx| bar.clear_target(cx));
         }
-        self.focus_terminal(window, cx);
+        self.focus_front(window, cx);
         cx.notify();
     }
 
@@ -519,7 +515,7 @@ impl KimboWindow {
             cx.notify();
             return;
         }
-        self.focus_terminal(window, cx);
+        self.focus_front(window, cx);
         cx.notify();
     }
 

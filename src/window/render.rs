@@ -89,6 +89,7 @@ impl Render for KimboWindow {
             window,
             cx,
         );
+        let ring = overlays.ring;
         let panes = pane_area(
             &self.tabs,
             look,
@@ -100,7 +101,7 @@ impl Render for KimboWindow {
             &root,
             cx,
         );
-        let panes = self.beside_reader(panes, look, &root, window);
+        let panes = self.beside_reader(panes, ring, look, &root, window);
         let status = status_bar_with(self.status_shown.as_ref(), look);
         let (mascot, bubble) = self.mascot_and_bubble(cx);
         self.greet_once(cx);
@@ -188,20 +189,22 @@ impl KimboWindow {
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);
         self.find_leaf_box.set(None);
-        let ring_always = settings::current(cx).prefs.pane_border_always;
         let ring = if self.tabs.is_empty() {
             FocusRing::default()
         } else {
+            let always = settings::current(cx).prefs.pane_border_always;
             let ix = self.tabs.active();
-            let panes = self.tabs.panes(ix);
             let animate = !crate::ui::motion::reduced(cx);
-            let outlined = panes.len() > 1 || ring_always;
-            self.focus_ring
-                .observe(self.tabs.id(ix), panes.active(), outlined, animate)
+            let alone = self.tabs.panes(ix).len() == 1 && self.reader().is_none();
+            self.focus_ring.observe(
+                self.tabs.id(ix),
+                self.tabs.stop(ix),
+                always || !alone,
+                animate,
+            )
         };
         PaneOverlays {
             ring,
-            ring_always,
             drop,
             drop_hint_box: self.drop_hint_box.clone(),
             find_bar: self
