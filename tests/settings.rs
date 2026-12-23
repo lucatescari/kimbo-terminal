@@ -3579,6 +3579,10 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
                 )
             ),
             (
+                "Let Claude show you files".to_string(),
+                "With the command line tool installed, kimbo show <file.md> puts a Markdown file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.".to_string()
+            ),
+            (
                 CRASH.to_string(),
                 "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.".to_string()
             ),
@@ -3934,6 +3938,17 @@ async fn advanced_row_installs(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&link).unwrap(), "today's kimbo");
 }
 
+#[gpui::test]
+async fn the_instruction_for_claude_is_copied(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    open_advanced(&mut vcx, a);
+    click_on(&mut vcx, "button:Copy instruction");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard());
+    let text = copied.and_then(|item| item.text()).expect("copied");
+    assert!(text.contains("run `kimbo show <file>`"), "{text}");
+}
+
 /// A window whose pane records every byte it gets (raw tty) in the
 /// returned file, once its `cat` runs.
 async fn recording_window(
@@ -4201,6 +4216,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Config file",
                 "Reset all settings",
                 "Command line tool",
+                "Let Claude show you files",
                 "Send anonymous crash reports",
             ],
         ),

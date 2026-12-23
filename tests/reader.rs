@@ -10,10 +10,14 @@ use gpui::{
     point, px, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle,
 };
+use kimbo::claude::monitor::ClaudeMonitor;
+use kimbo::claude::notify_socket::Asked;
+use kimbo::claude::{self, ClaudeEnv, ClaudeHome};
 use kimbo::data::DataPaths;
 use kimbo::links::open::{last_link_action, LinkAction, PathResolver};
 use kimbo::reader::ReaderView;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+use kimbo_core::showing::{Refusal, Reply, Request};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -380,6 +384,210 @@ async fn a_reader_belongs_to_its_tab(cx: &mut TestAppContext) {
         })
         .unwrap();
     shown.wait("the new version", |t| rows(t) == 1);
+}
+
+impl Shown {
+    /// What a program in tab `ix` gets for `kimbo show file`.
+    fn show(&mut self, ix: usize, file: &Path) -> Result<(), Refusal> {
+        let pid = self
+            .handle
+            .update(&mut self.vcx, |root, _, cx| {
+                let view = root.tabs().panes(ix).active_view();
+                view.read(cx).pane().pid()
+            })
+            .unwrap();
+        self.ask(pid, None, file)
+    }
+
+    fn ask(&mut self, pid: u32, session: Option<&str>, file: &Path) -> Result<(), Refusal> {
+        let (asked, answer) = Asked::new(Request {
+            path: file.to_owned(),
+            pid,
+            session: session.map(str::to_owned),
+        });
+        self.vcx.cx.update(|cx| claude::show::answer(asked, cx));
+        let mut reply = None;
+        self.wait("an answer", |_| {
+            reply = answer.try_recv().ok();
+            reply.is_some()
+        });
+        let Some(Reply(result)) = reply else {
+            unreachable!("waited for it")
+        };
+        result
+    }
+}
+
+/// The user types on: the file shows, the keys stay.
+#[gpui::test]
+async fn a_program_shows_a_file_without_the_keys(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let (plan, next) = (home.join("plan.md"), home.join("docs/next.md"));
+    assert_eq!(shown.show(0, &plan), Ok(()));
+    let reader = shown.reader().expect("beside the terminal");
+    assert_eq!(path(&mut shown, &reader), plan);
+    assert!(shown.terminal_has_keys());
+
+    assert_eq!(shown.show(0, &next), Ok(()), "over a program's file");
+    assert_eq!(path(&mut shown, &reader), next);
+    assert!(shown.terminal_has_keys());
+
+    shown.keys("cmd-right");
+    assert!(shown.reader_has_keys());
+    assert_eq!(shown.show(0, &plan), Err(Refusal::InUse), "being read");
+    assert_eq!(shown.show(0, &next), Ok(()), "on screen already");
+    assert!(shown.reader_has_keys());
+    assert_eq!(path(&mut shown, &reader), next);
+}
+
+#[gpui::test]
+async fn a_program_leaves_the_users_file_alone(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let reader = shown.read_plan();
+    shown.keys("cmd-left");
+    let next = home.join("docs/next.md");
+    assert_eq!(shown.show(0, &next), Err(Refusal::InUse));
+    assert_eq!(path(&mut shown, &reader), home.join("plan.md"));
+
+    shown.keys("cmd-right escape");
+    assert_eq!(shown.show(0, &next), Ok(()), "once it is closed");
+}
+
+/// A link the user follows makes the page theirs.
+#[gpui::test]
+async fn a_program_leaves_a_followed_link_alone(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let plan = home.join("plan.md");
+    assert_eq!(shown.show(0, &plan), Ok(()));
+    let reader = shown.reader().unwrap();
+    shown.wait("the document", |t| {
+        t.vcx.update(|_, cx| reader.read(cx).document().is_some())
+    });
+    shown.click_row(0);
+    assert_eq!(path(&mut shown, &reader), home.join("docs/next.md"));
+    assert!(shown.reader_has_keys(), "the click gave it the keys");
+    shown.keys("cmd-left");
+    assert!(shown.terminal_has_keys());
+    assert_eq!(shown.show(0, &plan), Err(Refusal::InUse));
+}
+
+#[gpui::test]
+async fn a_file_waits_in_the_tab_that_asked(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let handle = shown.handle;
+    handle
+        .update(&mut shown.vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    shown.vcx.run_until_parked();
+    assert_eq!(shown.show(0, &home.join("plan.md")), Ok(()));
+    let front = |t: &mut Shown| {
+        t.handle
+            .update(&mut t.vcx, |root, _, _| root.tabs().active())
+            .unwrap()
+    };
+    assert_eq!(front(&mut shown), 1, "the tab in front stays");
+    assert!(shown.reader().is_none(), "and shows nothing new");
+    assert!(shown.terminal_has_keys());
+    handle
+        .update(&mut shown.vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    shown.vcx.run_until_parked();
+    assert!(shown.reader().is_some(), "it is there");
+    assert!(shown.terminal_has_keys());
+}
+
+#[gpui::test]
+async fn what_cannot_be_shown_is_refused(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let link = home.join("link.md");
+    std::os::unix::fs::symlink(home.join("a.txt"), &link).unwrap();
+    std::fs::create_dir(home.join("folder.md")).unwrap();
+    std::fs::write(home.join("big.md"), vec![b'a'; 2 * 1024 * 1024 + 1]).unwrap();
+    let mut shown = Shown::open(cx).await;
+    for (file, why) in [
+        ("a.txt", Refusal::NotMarkdown),
+        ("link.md", Refusal::NotMarkdown),
+        ("none.md", Refusal::NoFile),
+        ("folder.md", Refusal::NoFile),
+        ("big.md", Refusal::TooLarge),
+    ] {
+        assert_eq!(shown.show(0, &home.join(file)), Err(why), "{file}");
+    }
+
+    let plan = home.join("plan.md");
+    // Process 1 is above every shell, never under one.
+    assert_eq!(shown.ask(1, None, &plan), Err(Refusal::NoPane));
+    assert_eq!(shown.ask(1, Some("s-1"), &plan), Err(Refusal::NoPane));
+
+    shown.vcx.simulate_resize(gpui::size(px(600.0), px(600.0)));
+    assert_eq!(shown.show(0, &plan), Err(Refusal::TooNarrow));
+    assert!(shown.reader().is_none(), "nothing was shown");
+}
+
+/// In tmux a process is not under its terminal's shell; the Claude session
+/// it runs in still names the pane.
+#[gpui::test]
+async fn a_claude_session_finds_its_pane(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let pane = shown
+        .handle
+        .update(&mut shown.vcx, |root, _, _| root.tabs().panes(0).ids()[0])
+        .unwrap();
+    shown
+        .vcx
+        .cx
+        .update(|cx| ClaudeMonitor::show_session_for_test(cx, pane, "s-1"));
+    let plan = home.join("plan.md");
+    assert_eq!(shown.ask(1, Some("s-1"), &plan), Ok(()));
+    assert!(shown.reader().is_some());
+}
+
+/// The command itself, in a pane's shell, over the app's socket.
+#[gpui::test]
+async fn the_command_shows_a_file_beside_its_shell(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let result = home.join("result");
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!(
+            "cd '{home}'; until [ -S .kimbo/notify.sock ]; do sleep 0.05; done; \
+             HOME='{home}' '{kimbo}' --cli show docs/next.md >out 2>&1; \
+             echo $? >status; mv status '{result}'; exec cat",
+            home = home.display(),
+            kimbo = env!("CARGO_BIN_EXE_kimbo"),
+            result = result.display(),
+        ),
+    ]);
+    cx.update(|cx| {
+        cx.set_global(launch);
+        claude::install(
+            cx,
+            ClaudeEnv {
+                home: Some(ClaudeHome::new(&home)),
+                ..Default::default()
+            },
+        );
+        claude::notify_socket::start(cx);
+    });
+    let mut shown = Shown::open(cx).await;
+    shown.wait("the command", |_| result.exists());
+    let out = std::fs::read_to_string(home.join("out")).unwrap();
+    let next = home.join("docs/next.md");
+    assert_eq!(out, format!("Showing {}\n", next.display()));
+    assert_eq!(std::fs::read_to_string(&result).unwrap(), "0\n");
+    let reader = shown.reader().expect("the reader");
+    assert_eq!(path(&mut shown, &reader), next);
+    assert!(shown.terminal_has_keys());
+    cx.update(claude::notify_socket::stop);
 }
 
 fn copied(cx: &mut TestAppContext) -> Option<String> {

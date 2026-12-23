@@ -6,15 +6,15 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel, SharedString,
-    Subscription, Window,
+    div, App, AsyncApp, ClipboardItem, Context, Entity, FocusHandle, Focusable, PromptLevel,
+    SharedString, Subscription, Window,
 };
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::PageBody;
-use crate::cli::{CliPaths, CliStatus, CLI_NAME};
+use crate::cli::{show::CLAUDE_LINE, CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
 use crate::notice::{self, Toast};
 use crate::settings::model::SCROLLBACK;
@@ -40,16 +40,23 @@ const CLI_ROW: Setting = Setting::new(
     "Open folders in Kimbo from any terminal.",
 )
 .words(&["CLI", "terminal", "install"]);
+const CLAUDE_SHOWS: Setting = Setting::new(
+    "Let Claude show you files",
+    "With the command line tool installed, kimbo show <file.md> puts a Markdown file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.",
+)
+.words(&["markdown", "reader", "plan", "kimbo show", "copy"]);
 
 const PERFORMANCE_GROUP: Group = Group::new("Performance", &[&SCROLLBACK_LABEL]);
 const CONFIG_GROUP: Group = Group::new("Config", &[&CONFIG, &RESET]);
-const CLI_GROUP: Group = Group::new("Command line", &[&CLI_ROW]);
+const CLI_GROUP: Group = Group::new("Command line", &[&CLI_ROW, &CLAUDE_SHOWS]);
 const PRIVACY_GROUP: Group = Group::new("Privacy", &[&CRASH]);
 
 pub(super) const GROUPS: &[Group] = &[PERFORMANCE_GROUP, CONFIG_GROUP, CLI_GROUP, PRIVACY_GROUP];
 /// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
+const COPIED_NOTE: &str = "Copied. Paste it into your CLAUDE.md.";
+const COPIED_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The data folder under the home folder, as [`DataPaths::for_home`]
 /// makes it: what the Config file row shows after `~/`.
@@ -126,6 +133,12 @@ fn restart_note(window: &mut Window, cx: &mut App) {
     notice::show_in(cx, Some(window.window_handle()), toast);
 }
 
+fn copy_claude_line(window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(CLAUDE_LINE.to_owned()));
+    let toast = Toast::info(COPIED_NOTE).duration(COPIED_NOTE_FOR);
+    notice::show_in(cx, Some(window.window_handle()), toast);
+}
+
 /// The command line row: what is at the link's place, and whether an
 /// install or uninstall is running.
 struct CliRow {
@@ -183,6 +196,7 @@ pub(super) struct Advanced {
     scrollback: Entity<NumberField>,
     cli: Rc<RefCell<CliRow>>,
     cli_focus: FocusHandle,
+    claude_shows_focus: FocusHandle,
     crash_focus: FocusHandle,
     open_focus: FocusHandle,
     reset_focus: FocusHandle,
@@ -218,6 +232,7 @@ impl Advanced {
                 busy: false,
             })),
             cli_focus: cx.focus_handle(),
+            claude_shows_focus: cx.focus_handle(),
             crash_focus: cx.focus_handle(),
             open_focus: cx.focus_handle(),
             reset_focus: cx.focus_handle(),
@@ -285,6 +300,15 @@ impl PageBody for Advanced {
                 .into_any_element()
             }
         };
+        let claude_shows = button(
+            "advanced-claude-shows",
+            "Copy instruction",
+            ButtonKind::Secondary,
+            BUTTON_HEIGHT,
+        )
+        .track_focus(&self.claude_shows_focus)
+        .on_click(copy_claude_line)
+        .into_any_element();
         vec![
             Section::new(PERFORMANCE_GROUP)
                 .rows(vec![Row::new(&SCROLLBACK_LABEL, self.scrollback.clone())]),
@@ -292,15 +316,18 @@ impl PageBody for Advanced {
                 Row::new(&CONFIG, open).code(shown_path(settings::data(cx))),
                 Row::new(&RESET, reset),
             ]),
-            Section::new(CLI_GROUP).rows(vec![Row::new(&CLI_ROW, cli_control)
-                .describe(Some(
-                    format!(
-                        "Open folders in {} from any terminal with {CLI_NAME} <folder>.",
-                        crate::APP_NAME
-                    )
-                    .into(),
-                ))
-                .code(paths.status_text(cli_status))]),
+            Section::new(CLI_GROUP).rows(vec![
+                Row::new(&CLI_ROW, cli_control)
+                    .describe(Some(
+                        format!(
+                            "Open folders in {} from any terminal with {CLI_NAME} <folder>.",
+                            crate::APP_NAME
+                        )
+                        .into(),
+                    ))
+                    .code(paths.status_text(cli_status)),
+                Row::new(&CLAUDE_SHOWS, claude_shows),
+            ]),
             Section::new(PRIVACY_GROUP).rows(vec![Row::new(&CRASH, crash)]),
         ]
     }
@@ -325,7 +352,10 @@ impl PageBody for Advanced {
             (self.cli.borrow().status != CliStatus::Foreign)
                 .then(|| (CLI_ROW.title.into(), self.cli_focus.clone())),
         )
-        .chain([(CRASH.title.into(), self.crash_focus.clone())])
+        .chain([
+            (CLAUDE_SHOWS.title.into(), self.claude_shows_focus.clone()),
+            (CRASH.title.into(), self.crash_focus.clone()),
+        ])
         .collect()
     }
 

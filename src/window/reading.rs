@@ -7,12 +7,14 @@ use gpui::{
     deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, MouseButton, Window,
 };
 use kimbo_core::reading::{share_at, width, Stop};
+use kimbo_core::showing::{decide, Act, Refusal};
 
 use crate::look::metrics::{PANE_DIVIDER, PANE_DIVIDER_HIT};
 use crate::look::{Look, TokenKey};
 use crate::panes::render::FocusRing;
 use crate::panes::PaneId;
 use crate::reader::{ReaderEvent, ReaderView};
+use crate::tabs::OpenedBy;
 use crate::ui::Probe;
 use crate::KimboWindow;
 
@@ -42,10 +44,45 @@ impl KimboWindow {
         let Some(ix) = self.tabs.tab_of_pane(pane) else {
             return;
         };
+        self.put_document(ix, path, OpenedBy::User, window, cx);
+        if ix == self.tabs.active() && !self.dialog_open() {
+            self.tabs.focus_reader(window, cx);
+        }
+    }
+
+    /// Shows `path` beside pane `pane` for a program: the keys, the tab in
+    /// front and what the user reads stay as they are.
+    pub(super) fn show_document(
+        &mut self,
+        pane: PaneId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refusal> {
+        let ix = self.tabs.tab_of_pane(pane).ok_or(Refusal::NoPane)?;
+        let total = f32::from(window.viewport_size().width);
+        let act = self
+            .tabs
+            .with_open_file(ix, cx, |open| decide(open, &path, total))?;
+        if act == Act::Show {
+            self.put_document(ix, path, OpenedBy::Program, window, cx);
+        }
+        Ok(())
+    }
+
+    fn put_document(
+        &mut self,
+        ix: usize,
+        path: PathBuf,
+        by: OpenedBy,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let handle = window.window_handle();
         self.tabs.read(
             ix,
             path,
+            by,
             move |_, view: &Entity<ReaderView>, event, cx| {
                 if *event != ReaderEvent::Close {
                     return;
@@ -62,9 +99,6 @@ impl KimboWindow {
             },
             cx,
         );
-        if ix == self.tabs.active() && !self.dialog_open() {
-            self.tabs.focus_reader(window, cx);
-        }
     }
 
     fn close_reader(

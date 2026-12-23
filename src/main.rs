@@ -55,6 +55,11 @@ fn cli_main(args: &[std::ffi::OsString]) -> i32 {
             return 1;
         }
     };
+    if let Some((first, rest)) = args.split_first() {
+        if first == cli::show::SHOW {
+            return show_main(rest, &cwd);
+        }
+    }
     let found = cli::running_bundle_id();
     let bundle_id = match cli::target_bundle_id(found.as_deref()) {
         Ok(id) => id,
@@ -73,6 +78,21 @@ fn cli_main(args: &[std::ffi::OsString]) -> i32 {
         args,
         &cwd,
         &mut open,
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+    ))
+}
+
+/// `kimbo show`: from the terminal's own environment.
+fn show_main(args: &[std::ffi::OsString], cwd: &std::path::Path) -> i32 {
+    use kimbo::cli::show;
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+    i32::from(show::run(
+        args,
+        cwd,
+        session,
+        &mut |request| show::ask_app(home.as_ref(), request),
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
     ))
