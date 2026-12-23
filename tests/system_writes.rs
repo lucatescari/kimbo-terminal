@@ -773,7 +773,7 @@ mod notify_socket {
         let app = std::thread::spawn(move || {
             let mut asked = 0;
             while let Ok(Incoming::Show(show)) = rx.recv_blocking() {
-                assert_eq!(show.request.path, Path::new("/a/plan.md"));
+                assert_eq!(show.request.target.path, Path::new("/a/plan.md"));
                 assert_eq!((show.request.pid, &show.request.session), (7, &None));
                 asked += 1;
                 show.answer(Reply(Ok(())));

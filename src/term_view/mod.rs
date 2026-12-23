@@ -77,6 +77,7 @@ pub mod ime;
 pub mod input;
 mod launch;
 pub mod link_hover;
+mod link_reading;
 pub mod menu;
 pub mod overlay;
 mod pictures;
@@ -196,8 +197,8 @@ pub enum TerminalEvent {
     /// The user pasted this text, and its line breaks would press Return
     /// in the program: the window asks first. Nothing was sent.
     PasteQuestion(String),
-    /// The user opened this Markdown file.
-    Document(std::path::PathBuf),
+    /// The user opened this file to read it.
+    Document(kimbo_core::reading::Target),
     /// A key the program gets, or a committed composition: the window's
     /// mascot wakes and counts it.
     Typed,
@@ -288,6 +289,8 @@ pub struct TerminalView {
     /// The hovered link, its lookups and a ⌘ press on it (see
     /// `link_hover`).
     links: link_hover::LinkState,
+    /// The file link the context menu was opened on.
+    menu_link: Option<link_hover::HoveredLink>,
     /// The image hover preview (see `preview`).
     preview: preview::PreviewState,
     /// Inline images (OSC 1337) on their rows.
@@ -491,6 +494,7 @@ impl TerminalView {
             select_state: selecting::SelectState::default(),
             overlay_rows: Vec::new(),
             links: link_hover::LinkState::default(),
+            menu_link: None,
             preview: preview::PreviewState::default(),
             images: PaneImages::default(),
             kitty: KittyImages::default(),
@@ -823,6 +827,7 @@ impl Render for TerminalView {
                 cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
             )
             .on_action(cx.listener(|view, _: &crate::SelectAll, _, cx| view.select_all(cx)))
+            .on_action(cx.listener(|view, _: &crate::ReadInKimbo, _, cx| view.read_link(cx)))
             .on_action(
                 cx.listener(|view, _: &crate::JumpToPrevPrompt, _, cx| view.jump_prompt(false, cx)),
             )

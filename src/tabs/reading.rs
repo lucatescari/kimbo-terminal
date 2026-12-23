@@ -1,15 +1,15 @@
-//! The Markdown file a tab shows beside its panes.
+//! The file a tab shows beside its panes.
 
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
-use kimbo_core::reading::{self, Stop};
+use kimbo_core::reading::{self, Stop, Target};
 use kimbo_core::showing::Open;
 
 use super::{Tab, Tabs, TabsHost};
 use crate::panes::PaneId;
-use crate::reader::{ReaderEvent, ReaderView};
+use crate::reader::{ReaderEvent, ReaderView, Wanted};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenedBy {
@@ -115,24 +115,27 @@ impl Tabs {
         }))
     }
 
-    /// Shows `path` in tab `ix`, in place of the file it shows. `on_event`
+    /// Shows `file` in tab `ix`, in place of the file it shows. `on_event`
     /// hears what the reader asks for.
     pub(crate) fn read<H: TabsHost>(
         &mut self,
         ix: usize,
-        path: PathBuf,
+        file: Target,
         by: OpenedBy,
         on_event: impl Fn(&mut H, &Entity<ReaderView>, &ReaderEvent, &mut Context<H>) + 'static,
         cx: &mut Context<H>,
     ) {
         let front = ix == self.active();
-        let shown = (by == OpenedBy::Program).then(|| path.clone());
+        let wanted = file.line.map(Wanted::Line);
+        let shown = (by == OpenedBy::Program).then(|| file.path.clone());
         let tab = &mut self.tabs[ix];
         if let Some(reader) = &mut tab.reader {
             reader.shown = shown;
-            reader.view.update(cx, |view, cx| view.open(path, None, cx));
+            reader
+                .view
+                .update(cx, |view, cx| view.open(file.path, wanted, cx));
         } else {
-            let view = cx.new(|cx| ReaderView::new(path, cx));
+            let view = cx.new(|cx| ReaderView::new(file.path, wanted, cx));
             let events = cx.subscribe(&view, move |host, view, event, cx| {
                 on_event(host, &view, event, cx)
             });

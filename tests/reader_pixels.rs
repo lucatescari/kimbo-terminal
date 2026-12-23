@@ -18,6 +18,7 @@ use image::{Rgba, RgbaImage};
 use kimbo::links::open::PathResolver;
 use kimbo::ui::probe;
 use kimbo::{KimboWindow, TerminalEvent, TerminalLaunch};
+use kimbo_core::reading::Target;
 
 use support::{activate, capture, headless, open, pixel, scale_factor};
 
@@ -59,7 +60,7 @@ fn read(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, path: &P
     window
         .update(cx, |root, _, cx| {
             let view = root.terminal().expect("a terminal").clone();
-            let event = TerminalEvent::Document(path.to_path_buf());
+            let event = TerminalEvent::Document(path.to_path_buf().into());
             view.update(cx, |_, cx| cx.emit(event));
         })
         .expect("window open");
@@ -165,6 +166,50 @@ fn a_document_is_drawn_beside_the_terminal() {
     cx.run_until_parked();
     let end = capture(&mut cx, window);
     save(&end, "end");
+}
+
+/// Every line has its number at the left, a long one goes on under itself,
+/// and the line it was opened at stands out.
+fn a_text_file_shows_its_lines() {
+    let (mut cx, home) = app("reader-lines");
+    let file = home.join("app.toml");
+    let long = format!("words = \"{}\"", "a longer line ".repeat(20));
+    let text = format!("[app]\nname = \"kimbo\"\n\n\ttabbed = true\n{long}\nlast = 1 -> 2\n");
+    std::fs::write(&file, text).expect("a file");
+    let window = window(&mut cx, WIDE);
+    window
+        .update(&mut cx, |root, _, cx| {
+            let view = root.terminal().expect("a terminal").clone();
+            let target = Target {
+                path: file.clone(),
+                line: Some(2),
+            };
+            view.update(cx, |_, cx| cx.emit(TerminalEvent::Document(target)));
+        })
+        .expect("window open");
+    wait(&mut cx, window, "the file", |r| r.document().is_some());
+    let image = capture(&mut cx, window);
+    save(&image, "lines");
+    let scale = scale_factor(&mut cx, window);
+    let row = |ix: usize| bounds(window, &format!("reader-row:{ix}"));
+    let ground = |ix: usize| {
+        let row = row(ix);
+        let at = gpui::point(row.right() - px(30.0), row.bottom() - px(2.0));
+        pixel(&image, scale, at)
+    };
+    assert_ne!(ground(1), ground(0), "line 2 is marked");
+    assert_eq!(ground(3), ground(0));
+    let numbers = |ix: usize| {
+        let mut area = row(ix);
+        area.size.width = px(24.0 + 16.0);
+        area
+    };
+    for ix in 0..6 {
+        assert!(drawn(&image, scale, numbers(ix), ground(ix)), "number {ix}");
+    }
+    let one = f32::from(row(3).size.height);
+    assert!(f32::from(row(4).size.height) >= 2.0 * one, "wrapped");
+    assert_eq!(f32::from(row(2).size.height), one, "an empty line");
 }
 
 fn a_narrow_window_shows_only_the_document() {
@@ -379,11 +424,12 @@ fn a_huge_file_draws_only_what_shows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         (
             "a_document_is_drawn_beside_the_terminal",
             a_document_is_drawn_beside_the_terminal,
         ),
+        ("a_text_file_shows_its_lines", a_text_file_shows_its_lines),
         (
             "a_narrow_window_shows_only_the_document",
             a_narrow_window_shows_only_the_document,

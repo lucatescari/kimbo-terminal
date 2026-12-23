@@ -1,11 +1,10 @@
 //! The window's side of [`crate::host::WindowHost`] and of What's new's
 //! [`crate::whats_new::Presenter`].
 
-use std::path::PathBuf;
-
 use gpui::{AnyWindowHandle, App, Window};
 
 use kimbo_core::attention::{Need, Raiser};
+use kimbo_core::reading::Target;
 use kimbo_core::showing::Refusal;
 
 use crate::host::{BadgedPane, HostPane, WindowHost};
@@ -155,13 +154,13 @@ fn open_lineage(
     opened.then_some(handle.into())
 }
 
-fn show_file(cx: &mut App, pane: PaneId, path: PathBuf) -> Result<(), Refusal> {
+fn show_file(cx: &mut App, pane: PaneId, file: Target) -> Result<(), Refusal> {
     let handle = pane_window(cx, pane)
         .and_then(|w| w.downcast::<KimboWindow>())
         .ok_or(Refusal::NoPane)?;
     handle
         .update(cx, |root, window, cx| {
-            root.show_document(pane, path, window, cx)
+            root.show_document(pane, file, window, cx)
         })
         .unwrap_or(Err(Refusal::Failed))
 }

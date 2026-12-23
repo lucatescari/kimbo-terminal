@@ -36,7 +36,7 @@ fn joined(spans: &[Span]) -> Cow<'_, str> {
 pub fn parts(row: &Row) -> Vec<Cow<'_, str>> {
     match &row.kind {
         Kind::Heading(_, spans) | Kind::Text(spans) => vec![joined(spans)],
-        Kind::Code { text, .. } => vec![Cow::Borrowed(text)],
+        Kind::Code { text, .. } | Kind::Line { text, .. } => vec![Cow::Borrowed(text)],
         Kind::TableRow { cells, columns, .. } => cells
             .iter()
             .take(columns.len())
@@ -89,8 +89,13 @@ pub fn excerpt(document: &Document, from: Place, to: Place) -> String {
                     .unwrap_or_default()
             })
             .collect();
-        if !out.is_empty() {
-            out.push_str(if follows_closely(row) { "\n" } else { "\n\n" });
+        match row.kind {
+            // Exactly as in the file, empty lines too.
+            Kind::Line { first, .. } if ix > from.row && first => out.push('\n'),
+            Kind::Line { .. } => {}
+            _ if out.is_empty() => {}
+            _ if follows_closely(row) => out.push('\n'),
+            _ => out.push_str("\n\n"),
         }
         let whole = ix > from.row || (from.part, from.at) == (0, 0);
         if whole && from.row != to.row {
@@ -216,6 +221,22 @@ impl Change {
         })
     }
 
+    /// Where row `row` of `old` is in `new`: of a changed one the same text
+    /// that is closest, or else what took its place.
+    pub fn follow(&self, row: usize, old: &[Row], new: &[Row]) -> usize {
+        if let Some(place) = self.moved(Place {
+            row,
+            ..Place::default()
+        }) {
+            return place.row;
+        }
+        let same = |ix: &usize| old.get(row).is_some_and(|o| new.get(*ix) == Some(o));
+        let closest = self.new.clone().filter(same);
+        closest
+            .min_by_key(|ix| ix.abs_diff(row))
+            .unwrap_or_else(|| row.min(self.new.end.saturating_sub(1)))
+    }
+
     /// Where `place` is now. `None` when its row changed.
     pub fn moved(&self, place: Place) -> Option<Place> {
         if place.row < self.old.start {
@@ -233,6 +254,7 @@ impl Change {
 mod tests {
     use super::*;
     use crate::document::parse;
+    use crate::plain_text::lines;
 
     const TEXT: &str = "# Plan\n\nFirst **bold** line\n\n1. one\n2. two\n   - [x] done\n\n\
         | a | b |\n|---|---|\n| c | d |\n\n```\nlet x\nlet y\n```\n";
@@ -325,9 +347,32 @@ mod tests {
         assert_eq!(change.moved(place(0, 0, 1)), Some(place(0, 0, 1)));
         assert_eq!(change.moved(place(1, 0, 0)), None);
         assert_eq!(change.moved(place(2, 0, 1)), Some(place(3, 0, 1)));
+        assert_eq!(change.follow(2, &old, &new), 3);
+        assert_eq!(change.follow(1, &old, &new), 1, "what took its place");
         assert_eq!(Change::between(&old, &old), None);
         let more = parse("a\n\nb\n\nc\n\nd\n").rows;
         let grown = Change::between(&old, &more).unwrap();
         assert_eq!(grown.moved(place(2, 0, 0)), Some(place(2, 0, 0)));
+    }
+
+    /// Two edits far apart leave what is between them where it is.
+    #[test]
+    fn a_line_between_two_edits_is_found_again() {
+        let old = lines("a\nb\nc\nd\ne\n").rows;
+        let new = lines("A\nnew\nb\nc\nd\nE\n").rows;
+        let change = Change::between(&old, &new).unwrap();
+        assert_eq!(change.moved(place(2, 0, 0)), None);
+        assert_eq!(change.follow(2, &old, &new), 3);
+        let cut = lines("A\n").rows;
+        let change = Change::between(&old, &cut).unwrap();
+        assert_eq!(change.follow(3, &old, &cut), 0);
+    }
+
+    #[test]
+    fn lines_are_copied_as_they_are_in_the_file() {
+        let long = "x".repeat(crate::document::MAX_TEXT + 5);
+        let text = format!("\n\n\ta = 1\n\n{long}\nb");
+        let file = lines(&text);
+        assert_eq!(excerpt(&file, Place::default(), end(&file)), text);
     }
 }

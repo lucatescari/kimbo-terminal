@@ -1,5 +1,5 @@
 //! `kimbo show <file>`: asks the running app, over its notify socket, to
-//! show a Markdown file beside the terminal the command runs in.
+//! show a file beside the terminal the command runs in.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Read, Write};
@@ -7,28 +7,29 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use kimbo_core::document::is_markdown;
+use kimbo_core::reading::Target;
 use kimbo_core::showing::{Refusal, Reply, Request};
 
 use super::{shown, CLI_NAME};
 use crate::claude::notify_socket::{socket_path, ANSWER_DEADLINE};
+use crate::links::paths::split_location;
 
 /// The first argument that means this command, not a folder to open.
 pub const SHOW: &str = "show";
 
 /// For the user's `CLAUDE.md`: how Claude learns that the command exists.
 pub const CLAUDE_LINE: &str = "When you finish a plan or a report in a Markdown file, or I ask \
-     to see one, run `kimbo show <file>`. It shows the file beside this terminal. If it fails, \
-     just tell me the path.";
+     to see a file, run `kimbo show <file>`, or `kimbo show <file>:<line>` for a place in a \
+     text file. It shows the file beside this terminal. If it fails, just tell me the path.";
 
 /// The longest answer read.
 const MAX_ANSWER: u64 = 4096;
 
 fn usage() -> String {
     format!(
-        "Usage: {CLI_NAME} {SHOW} <file.md>\n\
+        "Usage: {CLI_NAME} {SHOW} <file>[:<line>]\n\
          \n\
-         Shows a Markdown file beside this terminal. The keyboard stays in the terminal.\n\
+         Shows a text file or a Markdown page beside this terminal. The keyboard stays in the terminal.\n\
          To open a folder named {SHOW}, use {CLI_NAME} ./{SHOW}\n"
     )
 }
@@ -59,25 +60,33 @@ pub fn run(
         writeln!(err, "{CLI_NAME}: {}: {why}", shown(file)).ok();
         1
     };
-    let Ok(path) = cwd.join(file).canonicalize() else {
+    let Some(target) = find(cwd, file) else {
         return fail(&Refusal::NoFile);
     };
-    if !is_markdown(&path) {
-        return fail(&Refusal::NotMarkdown);
-    }
     let request = Request {
-        path,
+        target,
         pid: std::process::id(),
         session,
     };
     match ask(&request) {
         Ok(Reply(Ok(()))) => {
-            writeln!(out, "Showing {}", shown(request.path.as_os_str())).ok();
+            writeln!(out, "Showing {}", shown(request.target.path.as_os_str())).ok();
             0
         }
         Ok(Reply(Err(refusal))) => fail(&refusal),
         Err(why) => fail(&why),
     }
+}
+
+/// The file `named` from `cwd`, with a line behind it unless a file really
+/// has that name.
+fn find(cwd: &Path, named: &OsStr) -> Option<Target> {
+    if let Ok(path) = cwd.join(named).canonicalize() {
+        return Some(path.into());
+    }
+    let (file, line) = split_location(named.to_str()?);
+    let path = cwd.join(file).canonicalize().ok()?;
+    line.map(|_| Target { path, line })
 }
 
 fn is_option(arg: &OsStr) -> bool {
@@ -170,7 +179,7 @@ mod tests {
         assert_eq!(
             asked,
             [Request {
-                path: plan,
+                target: plan.into(),
                 pid: std::process::id(),
                 session: Some("s-1".into()),
             }]
@@ -178,11 +187,28 @@ mod tests {
     }
 
     #[test]
+    fn a_line_may_follow_the_name() {
+        let temp = Temp::new("line");
+        std::fs::write(temp.0.join("odd:3"), "x").unwrap();
+        for (named, file, line) in [
+            ("a.txt:42", "a.txt", Some(42)),
+            ("a.txt:42:7", "a.txt", Some(42)),
+            ("a.txt", "a.txt", None),
+            ("odd:3", "odd:3", None),
+        ] {
+            let (code, _, err, asked) = run_in(&temp.0, &[named], Ok(Reply(Ok(()))));
+            assert_eq!((code, err.as_str()), (0, ""), "{named}");
+            let path = temp.0.join(file);
+            assert_eq!(asked[0].target, Target { path, line }, "{named}");
+        }
+    }
+
+    #[test]
     fn a_wrong_file_never_reaches_the_app() {
         let temp = Temp::new("wrong");
         for (args, code, says) in [
-            (&["a.txt"][..], 1, "kimbo: a.txt: only Markdown files"),
-            (&["none.md"], 1, "kimbo: none.md: no such file"),
+            (&["none.md"][..], 1, "kimbo: none.md: no such file"),
+            (&["none.md:3"], 1, "kimbo: none.md:3: no such file"),
             (&[], 2, "Usage: kimbo show"),
             (&["docs/plan.md", "a.txt"], 2, "Usage: kimbo show"),
             (&["--wait"], 2, "Usage: kimbo show"),
@@ -215,7 +241,7 @@ mod tests {
     fn without_the_app_it_says_so() {
         let temp = Temp::new("alone");
         let request = Request {
-            path: "/a/plan.md".into(),
+            target: PathBuf::from("/a/plan.md").into(),
             pid: 1,
             session: None,
         };

@@ -44,10 +44,10 @@ const LAUNCHER_IN_CONTENTS: &str = "Resources/bin";
 fn usage() -> String {
     format!(
         "Usage: {CLI_NAME} [--new-window] [<folder>...]\n\
-         \x20      {CLI_NAME} {show} <file.md>\n\
+         \x20      {CLI_NAME} {show} <file>[:<line>]\n\
          \n\
          Opens each folder, or the current folder, in a new {app} tab.\n\
-         With {show}, shows a Markdown file beside this terminal.\n\
+         With {show}, shows a text file or a Markdown page beside this terminal.\n\
          \n\
          Options:\n\
          \x20 --new-window   Open in a new window ({app} asks first)\n\

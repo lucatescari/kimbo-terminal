@@ -42,7 +42,7 @@ const CLI_ROW: Setting = Setting::new(
 .words(&["CLI", "terminal", "install"]);
 const CLAUDE_SHOWS: Setting = Setting::new(
     "Let Claude show you files",
-    "With the command line tool installed, kimbo show <file.md> puts a Markdown file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.",
+    "With the command line tool installed, kimbo show <file> puts a file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.",
 )
 .words(&["markdown", "reader", "plan", "kimbo show", "copy"]);
 

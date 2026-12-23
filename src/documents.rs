@@ -1,4 +1,4 @@
-//! Markdown files on disk: reading one, noticing that it changed, and the
+//! Text files on disk: reading one, noticing that it changed, and the
 //! pictures next to it. Everything here blocks: background executor only.
 //!
 //! A file on screen is asked after now and then ([`read_again`]) instead
@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use gpui::{RenderImage, SvgRenderer};
 use kimbo_core::document::{self, is_markdown, link_to, Destination, Document, Kind};
-use kimbo_core::showing::Refusal;
+use kimbo_core::plain_text;
+use kimbo_core::showing::{is_private, Refusal};
 
 use crate::links::preview;
-use crate::links::read::read_file;
-pub use crate::links::read::ReadError;
+use crate::links::read::{self, read_file};
 use crate::links::resolve::{may_open, resolve_in};
 
 /// The largest file shown.
@@ -26,6 +26,24 @@ pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub const LOOK_EVERY: Duration = Duration::from_millis(400);
 /// The pixels a document's pictures may take together, 4 bytes each.
 const MAX_PIXELS: u64 = 32 * 1024 * 1024;
+
+/// Why a file is not shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// Missing, unreadable, or not a regular file.
+    NotAFile,
+    TooLarge,
+    NotText,
+}
+
+impl From<read::ReadError> for ReadError {
+    fn from(error: read::ReadError) -> Self {
+        match error {
+            read::ReadError::NotAFile => ReadError::NotAFile,
+            read::ReadError::TooLarge => ReadError::TooLarge,
+        }
+    }
+}
 
 /// Which version of a file was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,9 +72,17 @@ pub struct Version {
 pub fn read(path: &Path) -> Version {
     // Before the file is read: a change during the read is a later version.
     let stamp = stamp(path);
-    let document =
-        read_file(path, MAX_BYTES).map(|bytes| document::parse(&String::from_utf8_lossy(&bytes)));
+    let document = read_document(path);
     Version { stamp, document }
+}
+
+fn read_document(path: &Path) -> Result<Document, ReadError> {
+    let bytes = read_file(path, MAX_BYTES)?;
+    if is_markdown(path) {
+        return Ok(document::parse(&String::from_utf8_lossy(&bytes)));
+    }
+    let text = plain_text::decode(bytes).ok_or(ReadError::NotText)?;
+    Ok(plain_text::lines(&text))
 }
 
 /// The file's new version, when it is no longer `known`.
@@ -67,20 +93,18 @@ pub fn read_again(path: &Path, known: Option<Stamp>) -> Option<Version> {
 /// The real path of `path`, when a program may have it shown.
 pub fn may_show(path: &Path, home: Option<&Path>) -> Result<PathBuf, Refusal> {
     let real = path.canonicalize().map_err(|_| Refusal::NoFile)?;
-    if !is_markdown(&real) {
-        return Err(Refusal::NotMarkdown);
-    }
     if !may_open(&real, home) {
         return Err(Refusal::NotAllowed);
     }
-    let meta = std::fs::metadata(&real).map_err(|_| Refusal::NoFile)?;
-    if !meta.is_file() {
-        return Err(Refusal::NoFile);
+    if is_private(path) || is_private(&real) {
+        return Err(Refusal::Private);
     }
-    if meta.len() > MAX_BYTES {
-        return Err(Refusal::TooLarge);
+    match read_document(&real) {
+        Ok(_) => Ok(real),
+        Err(ReadError::NotAFile) => Err(Refusal::NoFile),
+        Err(ReadError::TooLarge) => Err(Refusal::TooLarge),
+        Err(ReadError::NotText) => Err(Refusal::NotText),
     }
-    Ok(real)
 }
 
 /// `link`, written in the document `from`, as an absolute path.

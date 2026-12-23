@@ -1,6 +1,21 @@
 //! How the reader and the terminals share a tab: its width, and the keys.
 
+use std::path::PathBuf;
+
 use crate::panes::{PaneId, PaneTree};
+
+/// A file to read, from a line on when one was named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub path: PathBuf,
+    pub line: Option<u32>,
+}
+
+impl From<PathBuf> for Target {
+    fn from(path: PathBuf) -> Self {
+        Self { path, line: None }
+    }
+}
 
 /// What has the keys in a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

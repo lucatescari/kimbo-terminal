@@ -18,7 +18,7 @@
 //!   full channel drops the event;
 //! - an event can only paint a badge, a toast or a notification for a
 //!   pane that runs that session now;
-//! - a request to show a file can only put a Markdown file beside the
+//! - a request to show a file can only put a text file beside the
 //!   terminal it comes from, without the keys and never over a file the
 //!   user opened ([`kimbo_core::showing::decide`]), at most
 //!   [`SHOWS_PER_SEC`] a second. Its answer is a yes or a reason, never

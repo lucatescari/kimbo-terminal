@@ -3580,7 +3580,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
             ),
             (
                 "Let Claude show you files".to_string(),
-                "With the command line tool installed, kimbo show <file.md> puts a Markdown file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.".to_string()
+                "With the command line tool installed, kimbo show <file> puts a file beside the terminal. Copy this instruction into your CLAUDE.md, and Claude does it when a plan or a report is ready.".to_string()
             ),
             (
                 CRASH.to_string(),

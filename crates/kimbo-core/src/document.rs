@@ -1,4 +1,5 @@
-//! A Markdown file as a flat list of rows to draw, one below the other.
+//! A file as a flat list of rows to draw, one below the other, and how
+//! Markdown becomes one ([`crate::plain_text`] does it for other text).
 //!
 //! The file may come from anyone: raw HTML is kept as text, control and
 //! bidirectional characters are dropped, and every size a file could blow
@@ -85,6 +86,12 @@ pub enum Kind {
         alt: String,
     },
     Rule,
+    /// A line of a file that is not Markdown. A very long one goes on in
+    /// the next row, which is not its `first`.
+    Line {
+        text: String,
+        first: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,9 +111,24 @@ pub struct Document {
     pub rows: Vec<Row>,
     /// The file had more than [`MAX_ROWS`] rows.
     pub truncated: bool,
+    /// The number of each row's line, for a file shown line by line; empty
+    /// for Markdown. Not in the row: a new line would make every row below
+    /// it another one.
+    pub lines: Vec<u32>,
 }
 
 impl Document {
+    /// The row line `number` begins at, the last line for one past the end.
+    pub fn row_of_line(&self, number: u32) -> Option<usize> {
+        let row = self.lines.partition_point(|line| *line < number);
+        let last = *self.lines.last()?;
+        Some(if row < self.lines.len() {
+            row
+        } else {
+            self.lines.partition_point(|line| *line < last)
+        })
+    }
+
     /// The row of the heading `#anchor` points at, by GitHub's rule for
     /// the names of headings.
     pub fn heading(&self, anchor: &str) -> Option<usize> {
@@ -627,6 +649,7 @@ mod tests {
                 }
                 Kind::Image { src, alt } => format!("{alt}<{src}>"),
                 Kind::Rule => "---".into(),
+                Kind::Line { text, .. } => text.clone(),
             })
             .collect()
     }
