@@ -18,8 +18,9 @@ use crate::look::ui::key_cap;
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::capture::{KeyCapture, PROMPT};
-use crate::settings_ui::setting::{Group, Section};
-use crate::settings_ui::SettingsView;
+use crate::settings_ui::index::Entry;
+use crate::settings_ui::setting::{Group, Section, Setting};
+use crate::settings_ui::{SettingsPage, SettingsView};
 use crate::ui::{
     button, context, density_row_pad, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
 };
@@ -37,6 +38,31 @@ const CATEGORIES: [Category; 5] = [
     Category::Nav,
     Category::Edit,
 ];
+
+const RESET_SETTING: Setting = Setting::new(RESET, "").words(&["shortcuts"]);
+
+pub(super) fn groups() -> Vec<Group> {
+    CATEGORIES
+        .iter()
+        .map(|category| Group::new(category.label(), &[]))
+        .collect()
+}
+
+/// The actions, each a row the page draws itself.
+pub(super) fn actions() -> Vec<Entry> {
+    ACTIONS
+        .iter()
+        .map(|def| {
+            let shortcut = Setting::new(def.label, "").words(&["shortcut", "key"]);
+            Entry::setting(
+                SettingsPage::Keybinds,
+                Some(def.category.label()),
+                &shortcut,
+            )
+        })
+        .chain([Entry::setting(SettingsPage::Keybinds, None, &RESET_SETTING)])
+        .collect()
+}
 
 pub(super) struct Keybinds {
     capture: Entity<KeyCapture>,
@@ -192,15 +218,12 @@ impl PageBody for Keybinds {
             let ixs: Vec<usize> = (0..ACTIONS.len())
                 .filter(|&i| ACTIONS[i].category == category)
                 .collect();
-            let rows: Vec<AnyElement> = ixs
+            let rows = ixs
                 .iter()
                 .enumerate()
-                .map(|(n, &ix)| self.row(ix, n + 1 == ixs.len(), cx))
+                .map(|(n, &ix)| (ACTIONS[ix].label, self.row(ix, n + 1 == ixs.len(), cx)))
                 .collect();
-            sections.push(
-                Section::new(Group::new(category.label(), &[]))
-                    .body(div().flex().flex_col().children(rows).into_any_element()),
-            );
+            sections.push(Section::new(Group::new(category.label(), &[])).items(rows));
         }
         let reset = button("keybinds-reset", RESET, ButtonKind::Ghost, BUTTON_HEIGHT)
             .track_focus(&self.reset_focus)
@@ -208,7 +231,10 @@ impl PageBody for Keybinds {
                 keymap::reset(cx);
                 settings::update(cx, |s| s.config.keybindings.bindings.clear());
             });
-        sections.push(Section::unlabelled().body(div().flex().child(reset).into_any_element()));
+        sections.push(
+            Section::unlabelled()
+                .items(vec![(RESET, div().flex().child(reset).into_any_element())]),
+        );
         sections
     }
 

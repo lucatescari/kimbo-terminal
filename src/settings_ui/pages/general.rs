@@ -13,42 +13,52 @@ use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::{SettingsEvent, SettingsView};
 use crate::ui::{button, switch, ButtonKind, Select, SelectEvent};
 
-const OPEN_ON_LAUNCH: Setting = Setting::new("Open on launch", "What Kimbo does when you open it.");
-const DEFAULT_SHELL: Setting = Setting::new("Default shell", "Detected at ");
+const OPEN_ON_LAUNCH: Setting = Setting::new("Open on launch", "What Kimbo does when you open it.")
+    .words(&["startup", "restore", "session", "tabs"]);
+const DEFAULT_SHELL: Setting =
+    Setting::new("Default shell", "Detected at ").words(&["zsh", "bash", "fish", "nushell"]);
 const CONFIRM_QUIT: Setting = Setting::new(
     "Confirm before quitting with active panes",
     "Asks before closing a window with running processes.",
-);
+)
+.words(&["close", "exit", "warn"]);
 const SHOW_WELCOME: Setting = Setting::new(
     "Show welcome on startup",
     "Show the keyboard-shortcut intro when Kimbo launches.",
-);
+)
+.words(&["intro", "tour"]);
 const PREVIEW_WELCOME: Setting = Setting::new(
     "Preview welcome popup",
     "Opens the first-run popup right now.",
-);
+)
+.words(&["intro", "tour"]);
 const BELL_VISUAL: Setting = Setting::new(
     "Flash on bell",
     "Briefly flash the pane when a BEL character (0x07) is received.",
-);
+)
+.words(&["blink", "alert"]);
 const BELL_SOUND: Setting = Setting::new(
     "Play sound on bell",
     "Play a short beep when a BEL character is received.",
-);
+)
+.words(&["mute", "beep", "audio", "alert"]);
 const NOTIFY_PROGRAMS: Setting = Setting::new(
     "Notifications from programs",
     "When a program in a pane you are not looking at sends one, such as a build that is done.",
-);
-const PROGRAMS_COPY: Setting = Setting::new("Let programs copy to the clipboard", "For tmux, Vim and other programs, also over SSH. Kimbo tells you when a pane you are not looking at copies.");
-const OPTION_AS_ALT: Setting = Setting::new("Option key sends Alt", "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.");
+)
+.words(&["alerts", "messages", "OSC"]);
+const PROGRAMS_COPY: Setting = Setting::new("Let programs copy to the clipboard", "For tmux, Vim and other programs, also over SSH. Kimbo tells you when a pane you are not looking at copies.").words(&["OSC 52", "paste"]);
+const OPTION_AS_ALT: Setting = Setting::new("Option key sends Alt", "For shortcuts like ⌥B and ⌥F in your shell, Vim or Emacs. Option then no longer types characters such as @ or €.").words(&["meta", "keyboard"]);
 const CONFIRM_PASTE: Setting = Setting::new(
     "Ask before pasting several lines",
     "Only when the program in the pane would run each line right away.",
-);
+)
+.words(&["warn", "clipboard", "multiline"]);
 const MARKDOWN_READER: Setting = Setting::new(
     "Read Markdown files in Kimbo",
     "⌘-click a Markdown file to read it beside the terminal. Off, it opens in your default app.",
-);
+)
+.words(&["md", "viewer", "preview", "document"]);
 
 const BELL_GROUP: Group = Group::new(
     "Bell and notifications",
@@ -66,6 +76,8 @@ const STARTUP_GROUP: Group = Group::new(
         &PREVIEW_WELCOME,
     ],
 );
+
+pub(super) const GROUPS: &[Group] = &[STARTUP_GROUP, BELL_GROUP, KEYBOARD_GROUP, FILES_GROUP];
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {

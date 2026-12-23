@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Search in Settings. Press ⌘F there, or click the field at the top left, and type what you look for. It finds every setting, shortcut and theme, also by other words such as "dark mode" or "mute". Enter or a click takes you to it.
+
 ### Changed
 
 - A Markdown file you open with ⌘-click now acts like a pane. It has the keyboard at once, so ⌘W or Escape closes it and leaves your terminal alone. ⌘ with an arrow key moves between it and the terminals, and an outline shows which one is active. To go to the start or end of the page, press Home or End.

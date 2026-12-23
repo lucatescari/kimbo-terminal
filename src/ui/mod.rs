@@ -32,6 +32,7 @@ pub mod number;
 pub mod overlay;
 pub mod probe;
 mod rows;
+mod search_box;
 pub mod select;
 pub mod slider;
 mod switch;
@@ -65,6 +66,7 @@ pub use rows::{
     coming_soon, coming_soon_for, density_nav_height, density_row_pad, nav_item, section_label,
     settings_row, settings_row_code,
 };
+pub use search_box::search_box;
 pub use select::{Select, SelectEvent};
 pub use slider::{Slider, SliderEvent};
 pub use switch::{switch, switch_knob, Switch};

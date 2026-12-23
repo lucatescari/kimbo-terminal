@@ -7,12 +7,23 @@ use gpui::{AnyElement, IntoElement, SharedString};
 pub(super) struct Setting {
     pub title: &'static str,
     /// The line under the title; empty for none.
-    about: &'static str,
+    pub about: &'static str,
+    /// Words people search it by that it does not show.
+    pub words: &'static [&'static str],
 }
 
 impl Setting {
     pub(super) const fn new(title: &'static str, about: &'static str) -> Self {
-        Setting { title, about }
+        Setting {
+            title,
+            about,
+            words: &[],
+        }
+    }
+
+    pub(super) const fn words(mut self, words: &'static [&'static str]) -> Self {
+        self.words = words;
+        self
     }
 
     /// Whether `label` names this setting's control.
@@ -24,13 +35,24 @@ impl Setting {
 /// The settings under one label, in the order they are drawn.
 #[derive(Clone, Copy)]
 pub(super) struct Group {
-    label: &'static str,
-    settings: &'static [&'static Setting],
+    pub label: &'static str,
+    pub settings: &'static [&'static Setting],
+    /// What it offers besides rows, in content of its own.
+    pub holds: &'static [Setting],
 }
 
 impl Group {
     pub(super) const fn new(label: &'static str, settings: &'static [&'static Setting]) -> Self {
-        Group { label, settings }
+        Group {
+            label,
+            settings,
+            holds: &[],
+        }
+    }
+
+    pub(super) const fn holding(mut self, holds: &'static [Setting]) -> Self {
+        self.holds = holds;
+        self
     }
 }
 
@@ -67,7 +89,7 @@ impl Row {
 
     pub(super) fn parts(self) -> RowParts {
         RowParts {
-            title: self.setting.title.into(),
+            title: self.setting.title,
             description: self.description,
             code: self.code,
             control: self.control,
@@ -77,7 +99,7 @@ impl Row {
 
 /// What a row is drawn from.
 pub(super) struct RowParts {
-    pub title: SharedString,
+    pub title: &'static str,
     pub description: Option<SharedString>,
     pub code: Option<SharedString>,
     pub control: AnyElement,
@@ -88,6 +110,7 @@ pub(super) struct RowParts {
 pub struct Section {
     group: Option<Group>,
     body: Option<AnyElement>,
+    items: Vec<(&'static str, AnyElement)>,
     rows: Vec<Row>,
     footer: Option<AnyElement>,
 }
@@ -104,6 +127,7 @@ impl Section {
         Section {
             group: None,
             body: None,
+            items: Vec::new(),
             rows: Vec::new(),
             footer: None,
         }
@@ -111,6 +135,12 @@ impl Section {
 
     pub(super) fn body(mut self, body: impl IntoElement) -> Self {
         self.body = Some(body.into_any_element());
+        self
+    }
+
+    /// Rows the page draws itself, each with the name it is found by.
+    pub(super) fn items(mut self, items: Vec<(&'static str, AnyElement)>) -> Self {
+        self.items = items;
         self
     }
 
@@ -138,6 +168,7 @@ impl Section {
         SectionParts {
             label: self.group.map(|group| group.label),
             body: self.body,
+            items: self.items,
             rows: self.rows.into_iter().map(Row::parts).collect(),
             footer: self.footer,
         }
@@ -148,6 +179,7 @@ impl Section {
 pub(super) struct SectionParts {
     pub label: Option<&'static str>,
     pub body: Option<AnyElement>,
+    pub items: Vec<(&'static str, AnyElement)>,
     pub rows: Vec<RowParts>,
     pub footer: Option<AnyElement>,
 }

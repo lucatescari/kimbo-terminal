@@ -1,4 +1,5 @@
-//! The dialog's left side: the list of pages and the Close button.
+//! The dialog's left side: the search, the list of pages (or what the
+//! search found) and the Close button.
 
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Context, FontWeight, Role, SharedString};
@@ -16,12 +17,14 @@ const NAV_PAD_BOTTOM: f32 = 16.0;
 const NAV_GAP: f32 = 2.0;
 const NAV_HEAD_PAD_X: f32 = 10.0;
 const NAV_HEAD_PAD_BOTTOM: f32 = 12.0;
+const SEARCH_MARGIN_BOTTOM: f32 = 12.0;
 const CLOSE_HEIGHT: f32 = 36.0;
 const CLOSE_GAP: f32 = 8.0;
 
 impl SettingsView {
-    pub(super) fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look::current(cx).clone();
+    /// The items scroll above the pinned Close button when the dialog is
+    /// short.
+    fn page_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let density = settings::current(cx).prefs.density;
         let items: Vec<AnyElement> = SettingsPage::ALL
             .iter()
@@ -46,6 +49,21 @@ impl SettingsView {
                 .into_any_element()
             })
             .collect();
+        div()
+            .id("settings-nav-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(NAV_GAP))
+            .overflow_y_scroll()
+            .track_scroll(&self.nav_scroll)
+            .children(items)
+            .into_any_element()
+    }
+
+    pub(super) fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look::current(cx).clone();
         let close = div()
             .id("settings-close")
             .debug_selector(|| "settings-close".into())
@@ -114,20 +132,16 @@ impl SettingsView {
                     .text_color(look.color(TokenKey::Fg2))
                     .child("Settings"),
             )
-            // The items scroll above the pinned Close button when the
-            // dialog is short.
             .child(
                 div()
-                    .id("settings-nav-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(NAV_GAP))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.nav_scroll)
-                    .children(items),
+                    .flex_none()
+                    .pb(px(SEARCH_MARGIN_BOTTOM))
+                    .child(self.search_bar(cx)),
             )
+            .child(match self.result_list(cx) {
+                Some(results) => results,
+                None => self.page_list(cx),
+            })
             .child(div().flex_none().h(px(NAV_GAP)))
             .child(close)
     }

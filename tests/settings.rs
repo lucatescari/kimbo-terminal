@@ -490,8 +490,8 @@ fn find_field_state(
 }
 
 /// Settings sits over an open find bar and takes the keys from its field;
-/// closing Settings leaves the bar open. ⌘F from Settings closes it and
-/// puts the keys in the find field. The mascot stays hidden while either
+/// closing Settings leaves the bar open. ⌘F in Settings goes to its own
+/// search, not to the bar. The mascot stays hidden while either
 /// is open.
 #[gpui::test]
 async fn settings_sits_over_the_find_bar(cx: &mut TestAppContext) {
@@ -536,18 +536,16 @@ async fn settings_sits_over_the_find_bar(cx: &mut TestAppContext) {
     assert!(settings(&mut vcx, handle).is_some());
     vcx.simulate_keystrokes("cmd-f");
     settle(&mut vcx);
-    assert!(settings(&mut vcx, handle).is_none(), "⌘F closes Settings");
-    let field = find_field(&mut vcx, handle).expect("the bar is open");
-    assert!(
-        find_field_state(&mut vcx, &field).1,
-        "the find field has the keys"
-    );
+    let view = settings(&mut vcx, handle).expect("⌘F stays in Settings");
+    let search = view.read_with(&vcx, |view, _| view.search_field().clone());
     vcx.simulate_input("d");
     assert_eq!(
-        find_field_state(&mut vcx, &field).0,
-        "d",
-        "typing reaches it"
+        find_field_state(&mut vcx, &search),
+        ("d".into(), true),
+        "⌘F and typing go to the search in Settings"
     );
+    let field = find_field(&mut vcx, handle).expect("the bar is still open");
+    assert_eq!(find_field_state(&mut vcx, &field), ("abc".into(), false));
 }
 
 /// Settings opened over the find bar while its field had the keys gives
@@ -4347,4 +4345,170 @@ async fn a_long_page_keeps_the_gap_under_its_description(cx: &mut TestAppContext
         gap >= 24.0 + 12.0,
         "the gap under the description and its section label is {gap} px"
     );
+}
+
+/// Types `query` into the search field, over what is in it.
+fn search_for(
+    vcx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+    query: &str,
+) -> Vec<(String, String)> {
+    vcx.simulate_keystrokes("cmd-f");
+    vcx.simulate_input(query);
+    draw(vcx);
+    results(vcx, view).expect("results are shown")
+}
+
+fn results(
+    vcx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+) -> Option<Vec<(String, String)>> {
+    view.read_with(vcx, |view, _| {
+        let found = view.results()?;
+        Some(found.into_iter().map(|(t, p)| (t.to_string(), p)).collect())
+    })
+}
+
+fn current_page(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> SettingsPage {
+    view.read_with(vcx, |view, _| view.page())
+}
+
+/// Goes to the result `title` on `page` with the keys and checks that its
+/// place is marked, inside the page's visible part.
+fn go_to_result(
+    vcx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+    page: SettingsPage,
+    title: &str,
+) {
+    let found = search_for(vcx, view, title);
+    assert!(
+        vcx.debug_bounds("settings-results").is_some(),
+        "{title}: Settings is still open"
+    );
+    let ix = found
+        .iter()
+        .position(|(t, path)| t == title && path.starts_with(page.label()))
+        .unwrap_or_else(|| panic!("{title} of {} is not in {found:?}", page.label()));
+    for _ in 0..ix {
+        vcx.simulate_keystrokes("down");
+    }
+    vcx.simulate_keystrokes("enter");
+    draw(vcx);
+    draw(vcx);
+    assert_eq!(current_page(vcx, view), page, "{title}");
+    let content = bounds(vcx, "settings-content");
+    let mark = bounds(vcx, "settings-mark");
+    assert!(
+        mark.top() >= content.top() && mark.bottom() <= content.bottom(),
+        "{title}: {mark:?} is in view in {content:?}"
+    );
+}
+
+/// Whatever a page draws can be found by its name, and going there shows
+/// it.
+#[gpui::test]
+async fn the_search_finds_everything_the_pages_draw(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    for page in SettingsPage::ALL {
+        let view = open_page(&mut vcx, handle, page);
+        let rows = rows_shown(&mut vcx, &view);
+        let sections: Vec<String> = view.read_with(&vcx, |view, _| {
+            view.sections_shown()
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        });
+        for section in sections {
+            let found = search_for(&mut vcx, &view, &section);
+            assert!(
+                found.iter().any(|(_, path)| path.starts_with(page.label())),
+                "{section} of {} leads there: {found:?}",
+                page.label()
+            );
+        }
+        for (title, _) in rows {
+            go_to_result(&mut vcx, &view, page, &title);
+        }
+    }
+    let view = open_settings(&mut vcx, handle);
+    for def in kimbo::keys::registry::ACTIONS {
+        go_to_result(&mut vcx, &view, SettingsPage::Keybinds, def.label);
+    }
+    for theme in ["Kimbo Dark", "Kimbo Light"] {
+        go_to_result(&mut vcx, &view, SettingsPage::Appearance, theme);
+    }
+}
+
+/// ⌘F, a word, Enter: the page with the setting shows and its control has
+/// the keys. The mark goes away by itself.
+#[gpui::test]
+async fn a_result_leads_to_its_setting(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, handle, SettingsPage::About);
+    let found = search_for(&mut vcx, &view, "crash");
+    assert_eq!(
+        found[0],
+        (
+            "Send anonymous crash reports".to_string(),
+            "Advanced › Privacy".to_string()
+        )
+    );
+    assert!(
+        vcx.debug_bounds("settings-nav-general").is_none(),
+        "the results take the place of the page list"
+    );
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert_eq!(current_page(&mut vcx, &view), SettingsPage::Advanced);
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Send anonymous crash reports")
+    );
+    assert!(vcx.debug_bounds("settings-mark").is_some());
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("settings-mark").is_none(), "unmarked");
+    assert!(results(&mut vcx, &view).is_some(), "the results stay");
+}
+
+/// Words a setting does not show find it too, and a click opens it.
+#[gpui::test]
+async fn other_words_find_a_setting(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, handle, SettingsPage::General);
+    for (query, title) in [
+        ("dark mode", "Theme"),
+        ("mute", "Play sound on bell"),
+        ("telemetry", "Send anonymous crash reports"),
+        ("transparency", "Background opacity"),
+        ("mascot", "Show Kimbo"),
+    ] {
+        let found = search_for(&mut vcx, &view, query);
+        assert!(found.iter().any(|(t, _)| t == title), "{query}: {found:?}");
+    }
+    search_for(&mut vcx, &view, "ligatures");
+    click_on(&mut vcx, "settings-result-0");
+    assert_eq!(current_page(&mut vcx, &view), SettingsPage::Font);
+}
+
+/// Escape empties the field and brings the page list back; the next one
+/// closes Settings.
+#[gpui::test]
+async fn escape_clears_the_search_first(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, handle, SettingsPage::General);
+    assert_eq!(search_for(&mut vcx, &view, "qqqq"), []);
+    assert!(vcx.debug_bounds("settings-no-results").is_some());
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert_eq!(results(&mut vcx, &view), None);
+    assert!(vcx.debug_bounds("settings-nav-general").is_some());
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "Settings closed");
 }

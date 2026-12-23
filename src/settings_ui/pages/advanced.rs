@@ -26,19 +26,27 @@ use crate::ui::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 const SCROLLBACK_LABEL: Setting = Setting::new(
     "Scrollback lines",
     "How many lines Kimbo keeps in memory per pane.",
-);
-const CONFIG: Setting = Setting::new("Config file", "");
+)
+.words(&["history", "buffer", "memory"]);
+const CONFIG: Setting = Setting::new("Config file", "").words(&["toml", "edit", "settings"]);
 const RESET: Setting = Setting::new(
     "Reset all settings",
     "Clears your preferences and applies the defaults.",
-);
-const CRASH: Setting = Setting::new("Send anonymous crash reports", "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.");
-const CLI_ROW: Setting = Setting::new("Command line tool", "");
+)
+.words(&["defaults", "clear"]);
+const CRASH: Setting = Setting::new("Send anonymous crash reports", "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.").words(&["telemetry", "sentry", "privacy"]);
+const CLI_ROW: Setting = Setting::new(
+    "Command line tool",
+    "Open folders in Kimbo from any terminal.",
+)
+.words(&["CLI", "terminal", "install"]);
 
 const PERFORMANCE_GROUP: Group = Group::new("Performance", &[&SCROLLBACK_LABEL]);
 const CONFIG_GROUP: Group = Group::new("Config", &[&CONFIG, &RESET]);
 const CLI_GROUP: Group = Group::new("Command line", &[&CLI_ROW]);
 const PRIVACY_GROUP: Group = Group::new("Privacy", &[&CRASH]);
+
+pub(super) const GROUPS: &[Group] = &[PERFORMANCE_GROUP, CONFIG_GROUP, CLI_GROUP, PRIVACY_GROUP];
 /// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);

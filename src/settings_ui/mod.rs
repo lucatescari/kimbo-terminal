@@ -14,6 +14,10 @@
 //! the window is key (a command key that focuses a terminal, ⌘K) closes
 //! it, so a terminal never has the keys under an open dialog.
 //!
+//! ⌘F goes to the search ([`search`]) at the top of the nav, which finds
+//! every setting ([`index`]) and leads to it ([`reveal`]). Escape there
+//! empties the field first.
+//!
 //! Mouse: the scrim covers the window. A press and release on it within
 //! 4 px closes the dialog; moving further with the button down moves the
 //! window instead. Nothing beneath
@@ -21,9 +25,12 @@
 
 pub mod capture;
 mod content;
+mod index;
 mod nav;
 mod page;
 pub mod pages;
+mod reveal;
+mod search;
 mod setting;
 
 use gpui::prelude::*;
@@ -40,6 +47,8 @@ use crate::look::{self, TokenKey};
 use crate::settings::store::SettingsStore;
 use crate::ui::{self as widgets, Probe};
 use pages::PageBody;
+use reveal::Mark;
+use search::Search;
 
 pub use content::{description_words, row_selector, rows_stack};
 pub use page::SettingsPage;
@@ -68,13 +77,15 @@ pub const THEME_CARD_CONTEXT: &str = "RemovableThemeCard";
 
 /// The dialog's bindings, under [`KEY_CONTEXT`].
 pub fn key_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrev, Some(KEY_CONTEXT)),
         KeyBinding::new("backspace", RemoveTheme, Some(THEME_CARD_CONTEXT)),
         KeyBinding::new("delete", RemoveTheme, Some(THEME_CARD_CONTEXT)),
-    ]
+    ];
+    bindings.extend(search::key_bindings());
+    bindings
 }
 
 /// How far the pointer may travel between a press and a release on the
@@ -110,6 +121,11 @@ pub struct SettingsView {
     close_focus: FocusHandle,
     content_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
+    search: Search,
+    /// The place a search result led to, for a moment.
+    mark: Option<Mark>,
+    /// How many places were marked.
+    marks: usize,
     /// Where a primary press on the scrim landed, until its release or
     /// until the pointer moved far enough to drag the window.
     scrim_press: Option<Point<Pixels>>,
@@ -179,6 +195,9 @@ impl SettingsView {
             close_focus: cx.focus_handle().tab_stop(true),
             content_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
+            search: Search::new(cx),
+            mark: None,
+            marks: 0,
             scrim_press: None,
             overlay: None,
             heading_shown: SharedString::default(),
@@ -206,6 +225,7 @@ impl SettingsView {
                 window.focus(&self.focus, cx);
             }
         }
+        self.mark = None;
         self.content_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
     }
@@ -256,8 +276,7 @@ impl SettingsView {
             .map(|(label, _)| label)
     }
 
-    /// Test seam: the focus handle of the page control labelled `label`.
-    #[doc(hidden)]
+    /// The focus handle of the page control labelled `label`.
     pub fn control_focus(&self, label: &str, cx: &App) -> Option<FocusHandle> {
         self.body
             .controls(cx)
@@ -345,6 +364,11 @@ impl Render for SettingsView {
                 .key_context(KEY_CONTEXT)
                 .track_focus(&self.focus)
                 .on_action(cx.listener(Self::dismiss))
+                .on_action(cx.listener(|this, _: &crate::actions::Find, window, cx| {
+                    if this.overlay.is_none() {
+                        this.focus_search(window, cx)
+                    }
+                }))
                 .on_action(
                     cx.listener(|this, _: &FocusNext, window, cx| {
                         this.cycle_focus(true, window, cx)

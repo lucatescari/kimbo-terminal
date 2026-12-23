@@ -32,39 +32,48 @@ use crate::claude::claude_install as shared;
 const HUD_ENABLED: Setting = Setting::new(
     "Show Claude HUD when claude is running",
     "Per-pane status strip below the pane head.",
-);
+)
+.words(&["status", "strip", "bar"]);
 const HUD_EXTENDED: Setting = Setting::new(
     "Show extended fields",
     "Append permission mode and message / tool counts.",
-);
+)
+.words(&["status", "strip", "permission"]);
 const HUD_PLAN: Setting = Setting::new(
     "Show subscription plan",
     "Append the plan tier (e.g. \"max\") after the email.",
-);
-const RATE_LIMITS: Setting = Setting::new("Show Claude rate limits", "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.");
-const AUTO_SPLIT: Setting = Setting::new("Open branches and forks automatically", "When you run /branch, opens the original conversation beside it. When you run /fork, opens the background session it created.");
+)
+.words(&["max", "pro", "tier"]);
+const RATE_LIMITS: Setting = Setting::new("Show Claude rate limits", "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.").words(&["usage", "quota", "weekly"]);
+const AUTO_SPLIT: Setting = Setting::new("Open branches and forks automatically", "When you run /branch, opens the original conversation beside it. When you run /fork, opens the background session it created.").words(&["conversation", "agent"]);
 const SPLIT_TARGET: Setting = Setting::new(
     "Open it in",
     "A split beside the current pane, or a tab of its own.",
-);
-const RESUME: Setting = Setting::new("Resume Claude sessions after a restart", "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.");
+)
+.words(&["branch", "fork", "split", "tab"]);
+const RESUME: Setting = Setting::new("Resume Claude sessions after a restart", "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.").words(&["restore", "continue"]);
 const NOTIFY_STOP: Setting = Setting::new(
     "Notify on turn finished",
     "macOS notification when Claude finishes a turn.",
-);
+)
+.words(&["done", "alert", "message"]);
 const NOTIFY_PERMISSION: Setting = Setting::new(
     "Notify on permission needed",
     "macOS notification when Claude is waiting for your approval.",
-);
+)
+.words(&["approve", "waiting", "alert"]);
 const NOTIFY_SOUND: Setting = Setting::new(
     "Play sound on macOS notification",
     "Plays the default macOS alert sound with each notification.",
-);
+)
+.words(&["mute", "audio", "beep"]);
 const HOOKS: Setting = Setting::new(
     "Hooks install state",
     "Kimbo hooks into Claude Code's Stop and Notification events.",
-);
-const ACCOUNT: Setting = Setting::new("Account info", "Re-runs claude auth status.");
+)
+.words(&["uninstall", "repair"]);
+const ACCOUNT: Setting = Setting::new("Account info", "Re-runs claude auth status.")
+    .words(&["login", "email", "refresh"]);
 
 const HUD_GROUP: Group = Group::new(
     "HUD",
@@ -77,6 +86,14 @@ const NOTIFICATIONS_GROUP: Group = Group::new(
     &[&NOTIFY_STOP, &NOTIFY_PERMISSION, &NOTIFY_SOUND, &HOOKS],
 );
 const ACCOUNT_GROUP: Group = Group::new("Account", &[&ACCOUNT]);
+
+pub(super) const GROUPS: &[Group] = &[
+    HUD_GROUP,
+    BRANCHES_GROUP,
+    RESTART_GROUP,
+    NOTIFICATIONS_GROUP,
+    ACCOUNT_GROUP,
+];
 
 const REFRESH: &str = "Refresh";
 const REFRESHING: &str = "Refreshing\u{2026}";

@@ -19,15 +19,18 @@ use super::PageBody;
 use crate::look;
 use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
+use crate::settings_ui::index::Entry;
 use crate::settings_ui::setting::{Group, Row, Section, Setting};
-use crate::settings_ui::SettingsView;
+use crate::settings_ui::{SettingsPage, SettingsView};
+use crate::themes::library::ThemeLibrary;
 use crate::ui::{chips, switch, Select, SelectEvent, Slider, SliderEvent};
 use gallery::Gallery;
 use grid::{Grid, THEME};
 
-const DENSITY: Setting = Setting::new("Density", "Affects padding and row heights in Settings.");
+const DENSITY: Setting = Setting::new("Density", "Affects padding and row heights in Settings.")
+    .words(&["compact", "roomy", "spacing"]);
 /// The Dock icon row (new in Kimbo 2).
-const APP_ICON: Setting = Setting::new("App icon", APP_ICON_DESC);
+const APP_ICON: Setting = Setting::new("App icon", APP_ICON_DESC).words(&["dock", "logo"]);
 /// The App icon row's note.
 pub(crate) const APP_ICON_DESC: &str =
     "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open.";
@@ -35,27 +38,33 @@ pub(crate) const APP_ICON_DESC: &str =
 const PANE_BORDER: Setting = Setting::new(
     "Border around a single pane",
     "Outlines the focused pane even when the tab has only one.",
-);
+)
+.words(&["outline", "split", "focus"]);
 /// The fitted tabs switch (new in Kimbo 2).
 const FIT_TABS: Setting = Setting::new(
     "Fit tabs to their titles",
     "Makes each tab only as wide as its title needs, never wider than now.",
-);
+)
+.words(&["width", "narrow"]);
 /// The window opacity slider.
 const OPACITY: Setting = Setting::new(
     "Background opacity",
     "Lower values make the window translucent.",
-);
+)
+.words(&["transparency", "translucent", "blur"]);
 const TRANSPARENT_BLACK: Setting = Setting::new(
     "Transparent black background",
     "CLI tools that print on black render against the window instead of solid dark blocks.",
-);
-const CURSOR_STYLE: Setting = Setting::new("Cursor style", "");
-const CURSOR_BLINK: Setting = Setting::new("Cursor blink", "");
+)
+.words(&["translucent", "opacity"]);
+const CURSOR_STYLE: Setting =
+    Setting::new("Cursor style", "").words(&["caret", "block", "bar", "underline"]);
+const CURSOR_BLINK: Setting = Setting::new("Cursor blink", "").words(&["caret", "flash"]);
 const POSITION: Setting = Setting::new(
     "Notification position",
     "Where notifications appear in the window.",
-);
+)
+.words(&["toast", "top", "bottom"]);
 
 const LOOK_GROUP: Group = Group::new(
     "Appearance",
@@ -64,8 +73,30 @@ const LOOK_GROUP: Group = Group::new(
 const WINDOW_GROUP: Group = Group::new("Window", &[&OPACITY, &TRANSPARENT_BLACK]);
 const CURSOR_GROUP: Group = Group::new("Cursor", &[&CURSOR_STYLE, &CURSOR_BLINK]);
 const NOTIFICATIONS_GROUP: Group = Group::new("Notifications", &[&POSITION]);
-const THEME_GROUP: Group = Group::new(THEME, &[]);
-const GALLERY_GROUP: Group = Group::new(gallery::GALLERY, &[]);
+const THEME_GROUP: Group = Group::new(THEME, &[]).holding(&[Setting::new(THEME, "").words(&[
+    "dark mode",
+    "light mode",
+    "colours",
+    "colors",
+    "scheme",
+])]);
+const GALLERY_GROUP: Group =
+    Group::new(gallery::GALLERY, &[]).holding(&[Setting::new(gallery::GALLERY, "").words(&[
+        "download",
+        "install",
+        "more themes",
+        "create",
+        "import",
+    ])]);
+
+pub(super) const GROUPS: &[Group] = &[
+    LOOK_GROUP,
+    WINDOW_GROUP,
+    CURSOR_GROUP,
+    NOTIFICATIONS_GROUP,
+    THEME_GROUP,
+    GALLERY_GROUP,
+];
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
 /// The cursor styles, as stored.
@@ -272,6 +303,14 @@ impl Appearance {
             Row::new(&CURSOR_BLINK, cursor_blink),
         ])
     }
+}
+
+/// The installed themes, which their section holds.
+pub(super) fn themes(cx: &App) -> Vec<Entry> {
+    ThemeLibrary::installed(cx)
+        .iter()
+        .map(|theme| Entry::within(SettingsPage::Appearance, THEME, theme.name.clone(), &[]))
+        .collect()
 }
 
 impl PageBody for Appearance {

@@ -25,14 +25,19 @@ use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 
-const SHOW: Setting = Setting::new("Show Kimbo", "");
-const RESTS: Setting = Setting::new("Rest when idle", "");
-const CORNER: Setting = Setting::new("Corner", "Where Kimbo docks inside the focused pane.");
-const SHELL: Setting = Setting::new("Enable shell integration", "");
+const SHOW: Setting = Setting::new("Show Kimbo", "").words(&["mascot", "hide", "pet"]);
+const RESTS: Setting = Setting::new("Rest when idle", "").words(&["sleep", "battery", "animation"]);
+const CORNER: Setting = Setting::new("Corner", "Where Kimbo docks inside the focused pane.")
+    .words(&["position", "left", "right"]);
+const SHELL: Setting =
+    Setting::new("Enable shell integration", "").words(&["zsh", "bash", "fish", "prompt"]);
 
 const WIDGET_GROUP: Group = Group::new("Widget", &[&SHOW, &RESTS, &CORNER]);
-const SKIN_GROUP: Group = Group::new(SKIN_SECTION, &[]);
+const SKIN_GROUP: Group = Group::new(SKIN_SECTION, &[])
+    .holding(&[Setting::new(SKIN_SECTION, "").words(&["skin", "mascot", "look"])]);
 const SHELL_GROUP: Group = Group::new("Shell integration", &[&SHELL]);
+
+pub(super) const GROUPS: &[Group] = &[WIDGET_GROUP, SKIN_GROUP, SHELL_GROUP];
 /// The skin picker's section (new in Kimbo 2).
 pub(super) const SKIN_SECTION: &str = "Choose your Kimbo";
 /// A skin card's picture box (the mascot contained in it).
