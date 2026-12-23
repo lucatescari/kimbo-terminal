@@ -1,4 +1,5 @@
-//! The reader: a Markdown file drawn beside the terminals. It only reads,
+//! The reader: a text file drawn beside the terminals, Markdown as a page
+//! and anything else line by line. It only reads,
 //! never fetches anything from the network, and follows the file while
 //! something writes it.
 //!
@@ -50,6 +51,8 @@ pub const KEY_CONTEXT: &str = "Reader";
 /// step would run over all of those to the end.
 const OVERDRAW: f32 = 1200.0;
 const LINE_STEP: f32 = 44.0;
+/// Shown above the line a file is opened at.
+const LINES_ABOVE: usize = 4;
 /// How much of a page stays in view when scrolling by one.
 const PAGE_OVERLAP: f32 = 44.0;
 const HEAD_BUTTON: f32 = 22.0;
@@ -90,6 +93,14 @@ pub enum ReaderEvent {
     Found,
 }
 
+/// Where in a file to begin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Heading(String),
+    /// Of a file shown line by line.
+    Line(u32),
+}
+
 pub struct ReaderView {
     path: PathBuf,
     /// The last version that could be read; it stays when the file goes.
@@ -97,8 +108,10 @@ pub struct ReaderView {
     /// The version last looked at, once there was one.
     seen: Option<Option<Stamp>>,
     error: Option<ReadError>,
-    /// The heading to go to once the document is read.
-    wanted: Option<String>,
+    /// Where to go once the document is read.
+    wanted: Option<Wanted>,
+    /// The row of the line it was opened at, which is marked.
+    marked: Option<usize>,
     pictures: HashMap<String, Arc<RenderImage>>,
     list: ListState,
     /// The page; the find bar's field has its own.
@@ -124,7 +137,7 @@ impl Focusable for ReaderView {
 }
 
 impl ReaderView {
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(path: PathBuf, wanted: Option<Wanted>, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.drop_pictures(cx)).detach();
         cx.observe_global::<TextSize>(|this, cx| {
             this.list.remeasure();
@@ -136,7 +149,8 @@ impl ReaderView {
             document: None,
             seen: None,
             error: None,
-            wanted: None,
+            wanted,
+            marked: None,
             pictures: HashMap::new(),
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             focus: cx.focus_handle(),
@@ -172,13 +186,18 @@ impl ReaderView {
         self.list.logical_scroll_top()
     }
 
+    /// The row of the line it was opened at.
+    pub fn marked_row(&self) -> Option<usize> {
+        self.marked
+    }
+
     /// How many of its pictures are loaded.
     pub fn pictures_shown(&self) -> usize {
         self.pictures.len()
     }
 
-    /// Shows `path` instead, from the top or from `heading`.
-    pub fn open(&mut self, path: PathBuf, heading: Option<String>, cx: &mut Context<Self>) {
+    /// Shows `path` instead, from the top or from where it is `wanted`.
+    pub fn open(&mut self, path: PathBuf, wanted: Option<Wanted>, cx: &mut Context<Self>) {
         if path != self.path {
             self.drop_pictures(cx);
             self.document = None;
@@ -189,7 +208,8 @@ impl ReaderView {
             self.selecting.clear();
             self.path = path;
         }
-        self.wanted = heading;
+        self.marked = None;
+        self.wanted = wanted;
         self.go_to_wanted();
         self.set_visible(true, cx);
         cx.notify();
@@ -243,7 +263,24 @@ impl ReaderView {
         let Some(change) = Change::between(old, &new.rows) else {
             return;
         };
+        let top = self.list.logical_scroll_top();
         self.list.splice(change.old.clone(), change.new.len());
+        if change.old.contains(&top.item_ix) {
+            // The list goes to the first change otherwise.
+            let row = change.follow(top.item_ix, old, &new.rows);
+            let same = old.get(top.item_ix) == new.rows.get(row);
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: if same { top.offset_in_item } else { px(0.0) },
+            });
+        }
+        self.marked = self.marked.and_then(|row| {
+            let place = Place {
+                row,
+                ..Place::default()
+            };
+            change.moved(place).map(|place| place.row)
+        });
         self.selecting.follow(|place| change.moved(place));
         self.search_again(|place| change.moved(place), cx);
     }
@@ -252,7 +289,15 @@ impl ReaderView {
         let Some(document) = &self.document else {
             return;
         };
-        if let Some(ix) = self.wanted.take().and_then(|h| document.heading(&h)) {
+        let ix = match self.wanted.take() {
+            Some(Wanted::Heading(heading)) => document.heading(&heading),
+            Some(Wanted::Line(line)) => {
+                self.marked = document.row_of_line(line);
+                self.marked.map(|row| row.saturating_sub(LINES_ABOVE))
+            }
+            None => None,
+        };
+        if let Some(ix) = ix {
             self.list.scroll_to(ListOffset {
                 item_ix: ix,
                 offset_in_item: px(0.0),
@@ -302,7 +347,7 @@ impl ReaderView {
         }
         let (target, heading) = match link_to(link) {
             Some(Destination::Heading(heading)) => {
-                self.wanted = Some(heading);
+                self.wanted = Some(Wanted::Heading(heading));
                 self.go_to_wanted();
                 return cx.notify();
             }
@@ -317,8 +362,10 @@ impl ReaderView {
         let done: OnDone = Box::new(move |action, cx| {
             if let LinkAction::Document(path) = action {
                 let path = path.clone();
-                this.update(cx, |this, cx| this.open(path, heading, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    this.open(path, heading.map(Wanted::Heading), cx)
+                })
+                .ok();
             } else if let Some(toast) = notice::link_toast(action) {
                 notice::show(cx, toast);
             }
@@ -344,6 +391,7 @@ impl ReaderView {
         let note = match (self.error, &self.document) {
             (Some(ReadError::NotAFile), Some(_)) => Some("deleted"),
             (Some(ReadError::TooLarge), Some(_)) => Some("too large to update"),
+            (Some(ReadError::NotText), Some(_)) => Some("no longer text"),
             _ => None,
         };
         let copied = self.path.clone();
@@ -430,6 +478,7 @@ impl ReaderView {
             let reason = match self.error {
                 Some(ReadError::NotAFile) => "This file is gone or can't be read.",
                 Some(ReadError::TooLarge) => "This file is too large to show here.",
+                Some(ReadError::NotText) => "This is not a text file.",
                 None => "",
             };
             return type_scale::body(div())
@@ -454,6 +503,8 @@ impl ReaderView {
         let size = TextSize::current(cx);
         let last = document.rows.len().saturating_sub(1);
         let truncated = document.truncated;
+        let marked = self.marked;
+        let last_line = document.lines.last().copied();
         let note = look.color(TokenKey::Fg3);
         list(self.list.clone(), move |ix, _, cx| {
             let Some(shown) = document.rows.get(ix) else {
@@ -475,6 +526,9 @@ impl ReaderView {
                     drawn: &drawn,
                     size,
                     picture,
+                    line: document.lines.get(ix).copied(),
+                    last_line,
+                    marked: marked == Some(ix),
                 },
             );
             // Room under the end, also for the badge in the corner.

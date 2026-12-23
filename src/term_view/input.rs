@@ -404,6 +404,7 @@ impl TerminalView {
                 // The word under the pointer is selected (or the
                 // selection it is in kept): the window opens the context
                 // menu there.
+                self.keep_link_for_menu();
                 cx.emit(super::TerminalEvent::ContextMenu(event.position));
             }
             return taken;

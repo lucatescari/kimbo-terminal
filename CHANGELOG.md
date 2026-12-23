@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `kimbo show plan.md` shows a Markdown file beside the terminal you run it in, and Claude can use it too. Your keyboard stays in the terminal, no tab or window comes to the front, and a file you opened yourself is never replaced. It needs the command line tool: Settings, Advanced, Command line. There you can also copy an instruction for your `CLAUDE.md`, so Claude shows you a plan when it is ready.
+- `kimbo show plan.md` shows a file beside the terminal you run it in, and Claude can use it too. Your keyboard stays in the terminal, no tab or window comes to the front, and a file you opened yourself is never replaced. It needs the command line tool: Settings, Advanced, Command line. There you can also copy an instruction for your `CLAUDE.md`, so Claude shows you a plan when it is ready.
+- Read any text file beside the terminal, such as a config file or code, with line numbers. Right-click its name and choose "Read in Kimbo", or run `kimbo show config.toml:42` to go to a line. In a program that uses the mouse, such as Claude Code, hold Shift for the right click. The page follows the file and is only for reading; "Open in default app" is there for editing. ⌘-click opens these files in their default app as before.
 
 ### Fixed
 
 - After a click into a Markdown page, ⌘ with an arrow key goes back to the terminal again, and the outline shows that the page is active.
+- A page you read no longer jumps when something changes the file above and below the place you are at.
 
 ## 2.3.1 - 2026-12-23
 

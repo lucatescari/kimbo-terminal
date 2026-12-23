@@ -15,6 +15,7 @@ pub mod names;
 pub mod opening;
 pub mod overlays;
 pub mod panes;
+pub mod plain_text;
 pub mod program_status;
 pub mod reading;
 pub mod saved_run;

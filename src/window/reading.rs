@@ -1,12 +1,10 @@
 //! The reader beside the panes of the tab in front.
 
-use std::path::PathBuf;
-
 use gpui::prelude::*;
 use gpui::{
     deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, MouseButton, Window,
 };
-use kimbo_core::reading::{share_at, width, Stop};
+use kimbo_core::reading::{share_at, width, Stop, Target};
 use kimbo_core::showing::{decide, Act, Refusal};
 
 use crate::look::metrics::{PANE_DIVIDER, PANE_DIVIDER_HIT};
@@ -33,29 +31,29 @@ impl KimboWindow {
         self.tabs.reader()
     }
 
-    /// Shows `path` beside pane `pane` and gives it the keys.
+    /// Shows `file` beside pane `pane` and gives it the keys.
     pub(super) fn read_document(
         &mut self,
         pane: PaneId,
-        path: PathBuf,
+        file: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(ix) = self.tabs.tab_of_pane(pane) else {
             return;
         };
-        self.put_document(ix, path, OpenedBy::User, window, cx);
+        self.put_document(ix, file, OpenedBy::User, window, cx);
         if ix == self.tabs.active() && !self.dialog_open() {
             self.tabs.focus_reader(window, cx);
         }
     }
 
-    /// Shows `path` beside pane `pane` for a program: the keys, the tab in
+    /// Shows `file` beside pane `pane` for a program: the keys, the tab in
     /// front and what the user reads stay as they are.
     pub(super) fn show_document(
         &mut self,
         pane: PaneId,
-        path: PathBuf,
+        file: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), Refusal> {
@@ -63,9 +61,9 @@ impl KimboWindow {
         let total = f32::from(window.viewport_size().width);
         let act = self
             .tabs
-            .with_open_file(ix, cx, |open| decide(open, &path, total))?;
+            .with_open_file(ix, cx, |open| decide(open, &file, total))?;
         if act == Act::Show {
-            self.put_document(ix, path, OpenedBy::Program, window, cx);
+            self.put_document(ix, file, OpenedBy::Program, window, cx);
         }
         Ok(())
     }
@@ -73,7 +71,7 @@ impl KimboWindow {
     fn put_document(
         &mut self,
         ix: usize,
-        path: PathBuf,
+        file: Target,
         by: OpenedBy,
         window: &Window,
         cx: &mut Context<Self>,
@@ -81,7 +79,7 @@ impl KimboWindow {
         let handle = window.window_handle();
         self.tabs.read(
             ix,
-            path,
+            file,
             by,
             move |_, view: &Entity<ReaderView>, event, cx| {
                 if *event != ReaderEvent::Close {

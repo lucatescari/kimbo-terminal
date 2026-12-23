@@ -18,6 +18,8 @@ pub struct PathCandidate {
     pub end: usize,
     /// `raw` is a filename with no folder ("shot.png").
     pub bare: bool,
+    /// The line named behind it.
+    pub line: Option<u32>,
 }
 
 const LEADING: [char; 7] = ['(', '[', '{', '<', '\'', '"', '`'];
@@ -106,6 +108,7 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
         while start < end && LEADING.contains(&chars[start]) {
             start += 1;
         }
+        let mut line = None;
         let mut changed = true;
         while changed && start < end {
             changed = false;
@@ -117,6 +120,7 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
             if let Some(m) = location_suffix().find(&s) {
                 // ASCII, so bytes are chars
                 end -= m.as_str().len();
+                line = first_number(m.as_str());
                 changed = true;
             }
         }
@@ -129,18 +133,38 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
             // a URL, owned by url detection and OSC 8
             continue;
         }
-        out.extend(candidate(raw, start, end));
+        out.extend(candidate(raw, start, end, line));
         for at in inner_starts(&chars[start..end]) {
             let from = start + at;
             if end - from >= 2 {
-                out.extend(candidate(chars[from..end].iter().collect(), from, end));
+                out.extend(candidate(
+                    chars[from..end].iter().collect(),
+                    from,
+                    end,
+                    line,
+                ));
             }
         }
     }
     out
 }
 
-fn candidate(raw: String, start: usize, end: usize) -> Option<PathCandidate> {
+fn first_number(suffix: &str) -> Option<u32> {
+    let digits = suffix.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    digits[..end.unwrap_or(digits.len())].parse().ok()
+}
+
+/// `raw` without the location behind it, and the line that names, as a
+/// compiler or Claude writes it.
+pub fn split_location(raw: &str) -> (&str, Option<u32>) {
+    match location_suffix().find(raw) {
+        Some(m) => (&raw[..m.start()], first_number(m.as_str())),
+        None => (raw, None),
+    }
+}
+
+fn candidate(raw: String, start: usize, end: usize, line: Option<u32>) -> Option<PathCandidate> {
     let bare = !raw.contains('/');
     let path_like = if bare {
         is_bare_filename(&raw)
@@ -152,6 +176,7 @@ fn candidate(raw: String, start: usize, end: usize) -> Option<PathCandidate> {
         start,
         end,
         bare,
+        line,
     })
 }
 
@@ -207,6 +232,7 @@ mod tests {
             "src/a.rs#L10-20",
         ] {
             assert_eq!(raws(line), ["src/a.rs"], "{line}");
+            assert_eq!(detect_paths(line)[0].line, Some(10), "{line}");
         }
     }
 

@@ -65,6 +65,8 @@ pub enum How {
     /// A Markdown file is left to the caller ([`LinkAction::Document`]);
     /// any other goes to its default app.
     Reader,
+    /// Any file is left to the caller, also a program: it is only read.
+    Read,
 }
 
 /// What became of the last activation.
@@ -73,7 +75,7 @@ pub enum LinkAction {
     OpenedUrl(String),
     OpenedPath(PathBuf),
     Revealed(PathBuf),
-    /// A Markdown file the caller asked for ([`How::Reader`]).
+    /// A file the caller asked for ([`How::Reader`], [`How::Read`]).
     Document(PathBuf),
     /// A program: shown in Finder, not run.
     ShownInstead(PathBuf),
@@ -155,9 +157,14 @@ pub fn activate(target: LinkTarget, how: How, done: OnDone, cx: &mut App) {
                 }
                 resolve_in(raw, None, home.as_deref(), false)
                     .filter(|real| may_open(real, home.as_deref()))
+                    .filter(|real| how != How::Read || real.is_file())
                     .map(|real| {
-                        let read = how == How::Reader && real.is_file() && is_markdown(&real);
-                        (is_program(&real), read, real)
+                        let read = match how {
+                            How::Read => true,
+                            How::Reader => real.is_file() && is_markdown(&real),
+                            How::DefaultApp | How::Finder => false,
+                        };
+                        (how != How::Read && is_program(&real), read, real)
                     })
             });
             cx.spawn(async move |cx: &mut AsyncApp| {

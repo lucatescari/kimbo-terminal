@@ -82,6 +82,9 @@ actions!(
         OpenSettingsKeybinds,
         /// Show or hide the find bar of the focused pane (⌘F).
         Find,
+        /// Show the file named under the pointer beside the terminal (the
+        /// terminal's context menu).
+        ReadInKimbo,
         /// Clear the terminal buffer (⌘L).
         ClearBuffer,
         /// Scroll to the previous shell prompt (⌘⇧↑).

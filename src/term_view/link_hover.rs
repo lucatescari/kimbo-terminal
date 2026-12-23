@@ -49,7 +49,12 @@ pub struct HoveredLink {
     /// row first.
     pub runs: Vec<(TextPoint, TextPoint)>,
     pub target: LinkTarget,
+    /// The line of the file named behind it.
+    pub line: Option<u32>,
 }
+
+/// The cells of a path, the file it is, and the line named behind it.
+type FoundPath = (Vec<GridPoint>, PathBuf, Option<u32>);
 
 /// A ⌘ press on the hovered link, waiting for its release.
 struct LinkPress {
@@ -134,10 +139,7 @@ impl PathQuery {
     /// The path link under the pointer, given every resolution: a chain
     /// whose first fragment does not resolve alone, by its longest
     /// resolving prefix, then a path in the logical line.
-    fn decide(
-        &self,
-        known: &HashMap<PathKey, Option<PathBuf>>,
-    ) -> Option<(Vec<GridPoint>, PathBuf)> {
+    fn decide(&self, known: &HashMap<PathKey, Option<PathBuf>>) -> Option<FoundPath> {
         let get = |key: PathKey| known.get(&key).cloned().flatten();
         for chain in &self.chains {
             let Some(first) = chain.pieces.first() else {
@@ -174,7 +176,7 @@ impl PathQuery {
                     cells[p.start.min(cells.len())..p.end.min(cells.len())].to_vec()
                 })
                 .collect();
-            return Some((cells, real));
+            return Some((cells, real, None));
         }
         for c in &self.candidates {
             if let Some(real) = get(self.key(&c.raw, c.bare)) {
@@ -182,6 +184,7 @@ impl PathQuery {
                 return Some((
                     cells[c.start.min(cells.len())..c.end.min(cells.len())].to_vec(),
                     real,
+                    c.line,
                 ));
             }
         }
@@ -341,7 +344,7 @@ impl TerminalView {
         if let Some((runs, uri)) = self.osc8_at(&**engine, at) {
             if let Some(runs) = to_text_runs(&**engine, &runs) {
                 drop(engine);
-                self.set_hovered(runs, LinkTarget::Url(uri));
+                self.set_hovered(runs, LinkTarget::Url(uri), None);
                 cx.notify();
                 return;
             }
@@ -374,7 +377,7 @@ impl TerminalView {
             let runs = runs_of(&line.cells[range]);
             if let Some(runs) = to_text_runs(&**engine, &runs) {
                 drop(engine);
-                self.set_hovered(runs, LinkTarget::Url(text));
+                self.set_hovered(runs, LinkTarget::Url(text), None);
                 cx.notify();
                 return;
             }
@@ -450,19 +453,24 @@ impl TerminalView {
         ));
     }
 
-    fn apply_path(&mut self, found: Option<(Vec<GridPoint>, PathBuf)>) {
-        let Some((cells, real)) = found else {
+    fn apply_path(&mut self, found: Option<FoundPath>) {
+        let Some((cells, real, line)) = found else {
             return;
         };
         let runs = runs_of(&cells);
         let runs = to_text_runs(&**self.pane.engine(), &runs);
         if let Some(runs) = runs {
-            self.set_hovered(runs, LinkTarget::Path(real));
+            self.set_hovered(runs, LinkTarget::Path(real), line);
         }
     }
 
     /// Hovers `target` over `runs`, noting the drawn rows it covers.
-    fn set_hovered(&mut self, runs: Vec<(TextPoint, TextPoint)>, target: LinkTarget) {
+    fn set_hovered(
+        &mut self,
+        runs: Vec<(TextPoint, TextPoint)>,
+        target: LinkTarget,
+        line: Option<u32>,
+    ) {
         let engine = self.pane.engine();
         let view = self.snapshot_viewport();
         let keys = runs
@@ -476,7 +484,7 @@ impl TerminalView {
         drop(engine);
         self.links.keys = keys;
         self.links.offset = self.drawn_offset;
-        self.links.hovered = Some(HoveredLink { runs, target });
+        self.links.hovered = Some(HoveredLink { runs, target, line });
     }
 
     /// The hovered link's box in window coordinates: the union of its
@@ -729,7 +737,7 @@ impl TerminalView {
                 how,
                 Box::new(move |action, cx| {
                     if let LinkAction::Document(path) = action {
-                        let event = TerminalEvent::Document(path.clone());
+                        let event = TerminalEvent::Document(path.clone().into());
                         this.update(cx, |_, cx| cx.emit(event)).ok();
                     } else if let Some(toast) = notice::link_toast(action) {
                         notice::show(cx, toast);

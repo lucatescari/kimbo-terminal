@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext as _};
 use kimbo_core::panes::PaneId;
+use kimbo_core::reading::Target;
 use kimbo_core::showing::{Refusal, Reply, Request};
 
 use super::monitor::ClaudeMonitor;
@@ -32,7 +33,8 @@ pub fn answer(asked: Asked, cx: &mut App) {
                 let pane = pane
                     .or_else(|| ClaudeMonitor::global(cx).pane_for_session(session?))
                     .ok_or(Refusal::NoPane)?;
-                host::show_file(cx, pane, path)
+                let line = asked.request.target.line;
+                host::show_file(cx, pane, Target { path, line })
             });
             asked.answer(Reply(shown));
         })
@@ -46,7 +48,7 @@ fn find(
     panes: &[HostPane],
     home: Option<PathBuf>,
 ) -> Result<(PathBuf, Option<PaneId>), Refusal> {
-    let path = documents::may_show(&request.path, home.as_deref())?;
+    let path = documents::may_show(&request.target.path, home.as_deref())?;
     let shells: Vec<u32> = panes.iter().map(|pane| pane.pid).collect();
     let table = read_descendant_table(&shells);
     Ok((path, pane_above(request.pid, panes, &table)))

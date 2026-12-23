@@ -17,6 +17,7 @@ use kimbo::data::DataPaths;
 use kimbo::links::open::{last_link_action, LinkAction, PathResolver};
 use kimbo::reader::ReaderView;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+use kimbo_core::reading::Target;
 use kimbo_core::showing::{Refusal, Reply, Request};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -389,19 +390,26 @@ async fn a_reader_belongs_to_its_tab(cx: &mut TestAppContext) {
 impl Shown {
     /// What a program in tab `ix` gets for `kimbo show file`.
     fn show(&mut self, ix: usize, file: &Path) -> Result<(), Refusal> {
-        let pid = self
-            .handle
+        let pid = self.pid(ix);
+        self.ask(pid, None, file)
+    }
+
+    fn pid(&mut self, ix: usize) -> u32 {
+        self.handle
             .update(&mut self.vcx, |root, _, cx| {
                 let view = root.tabs().panes(ix).active_view();
                 view.read(cx).pane().pid()
             })
-            .unwrap();
-        self.ask(pid, None, file)
+            .unwrap()
     }
 
     fn ask(&mut self, pid: u32, session: Option<&str>, file: &Path) -> Result<(), Refusal> {
+        self.ask_for(pid, session, file.to_owned().into())
+    }
+
+    fn ask_for(&mut self, pid: u32, session: Option<&str>, target: Target) -> Result<(), Refusal> {
         let (asked, answer) = Asked::new(Request {
-            path: file.to_owned(),
+            target,
             pid,
             session: session.map(str::to_owned),
         });
@@ -506,13 +514,16 @@ async fn a_file_waits_in_the_tab_that_asked(cx: &mut TestAppContext) {
 async fn what_cannot_be_shown_is_refused(cx: &mut TestAppContext) {
     let home = install(cx);
     let link = home.join("link.md");
-    std::os::unix::fs::symlink(home.join("a.txt"), &link).unwrap();
+    std::fs::write(home.join(".env"), "KEY=1").unwrap();
+    std::os::unix::fs::symlink(home.join(".env"), &link).unwrap();
+    std::fs::write(home.join("data.bin"), [b'a', 0, 0xff]).unwrap();
     std::fs::create_dir(home.join("folder.md")).unwrap();
     std::fs::write(home.join("big.md"), vec![b'a'; 2 * 1024 * 1024 + 1]).unwrap();
     let mut shown = Shown::open(cx).await;
     for (file, why) in [
-        ("a.txt", Refusal::NotMarkdown),
-        ("link.md", Refusal::NotMarkdown),
+        ("link.md", Refusal::Private),
+        (".env", Refusal::Private),
+        ("data.bin", Refusal::NotText),
         ("none.md", Refusal::NoFile),
         ("folder.md", Refusal::NoFile),
         ("big.md", Refusal::TooLarge),
@@ -547,6 +558,94 @@ async fn a_claude_session_finds_its_pane(cx: &mut TestAppContext) {
     let plan = home.join("plan.md");
     assert_eq!(shown.ask(1, Some("s-1"), &plan), Ok(()));
     assert!(shown.reader().is_some());
+}
+
+/// A file line by line, from the line that was asked for, which stays in
+/// place while the file is written above and below it.
+#[gpui::test]
+async fn a_text_file_is_read_line_by_line(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let file = home.join("app.toml");
+    let text: Vec<String> = (1..=300).map(|n| format!("key{n} = {n}\n")).collect();
+    std::fs::write(&file, text.concat()).unwrap();
+    let mut shown = Shown::open(cx).await;
+    let pid = shown.pid(0);
+    let target = |line| Target {
+        path: file.clone(),
+        line: Some(line),
+    };
+    assert_eq!(shown.ask_for(pid, None, target(150)), Ok(()));
+    let reader = shown.reader().unwrap();
+    let top = |t: &mut Shown| t.vcx.update(|_, cx| reader.read(cx).scroll_top().item_ix);
+    shown.wait("line 150", |t| top(t) == 145);
+    assert_eq!(shown.ask_for(pid, None, target(200)), Ok(()));
+    assert_eq!(top(&mut shown), 195, "another line of the same file");
+
+    let mut edited = text;
+    edited[0] = "key1 = \"new\"\nadded = 1\n".into();
+    edited[299] = "last = 1\n".into();
+    save(&file, &edited.concat());
+    shown.vcx.executor().advance_clock(Duration::from_secs(5));
+    shown.wait("the new version", |t| {
+        t.vcx
+            .update(|_, cx| reader.read(cx).document().unwrap().rows.len() == 301)
+    });
+    assert_eq!(top(&mut shown), 196, "the same line is on top");
+}
+
+/// The context menu reads the file named under the pointer, whatever its
+/// type; ⌘-click still opens it in its default app.
+#[gpui::test]
+async fn the_context_menu_reads_any_text_file(cx: &mut TestAppContext) {
+    let home = install(cx);
+    std::fs::write(home.join("run.sh"), "#!/bin/sh\necho one\necho two\n").unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(home.join("run.sh"), mode).unwrap();
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; printf '~/run.sh:3 words'; exec cat >/dev/null".into(),
+    ]);
+    cx.update(|cx| cx.set_global(launch));
+    let mut shown = Shown::open(cx).await;
+    let view = shown.terminal();
+    shown.wait("the path shows", |t| {
+        t.vcx
+            .update(|_, cx| view.read(cx).visible_text()[0].starts_with("~/run.sh"))
+    });
+    let open_menu = |t: &mut Shown, col: u16| {
+        let at = t.vcx.update(|_, cx| {
+            let cell = view.read(cx).cell_bounds(col, 0).expect("drawn");
+            cell.center()
+        });
+        t.vcx.simulate_mouse_move(at, None, Modifiers::none());
+        t.wait("the lookup", |t| {
+            t.vcx
+                .update(|_, cx| view.read(cx).hovered_link().is_some() == (col < 8))
+        });
+        t.vcx
+            .simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        t.vcx
+            .simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        t.vcx.update(|window, _| window.refresh());
+        t.vcx.run_until_parked();
+        t.vcx.debug_bounds("terminal-menu-item:Read in Kimbo")
+    };
+    assert!(open_menu(&mut shown, 14).is_none(), "not on a word");
+    shown.keys("escape");
+    let item = open_menu(&mut shown, 3).expect("on a file");
+    shown.press(item.center(), Modifiers::none());
+    shown.wait("the document", |t| {
+        t.reader()
+            .is_some_and(|r| t.vcx.update(|_, cx| r.read(cx).document().is_some()))
+    });
+    let reader = shown.reader().unwrap();
+    assert_eq!(path(&mut shown, &reader), home.join("run.sh"));
+    assert!(shown.reader_has_keys());
+    let marked = shown.vcx.update(|_, cx| reader.read(cx).marked_row());
+    assert_eq!(marked, Some(2), "line 3");
+    assert_eq!(cx.opened_path(), None);
 }
 
 /// The command itself, in a pane's shell, over the app's socket.
