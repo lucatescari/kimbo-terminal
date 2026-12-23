@@ -5,9 +5,10 @@
 use gpui::prelude::*;
 use gpui::{div, px, App, Context, FocusHandle, SharedString, Window};
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::look::{self, text, TokenKey};
 use crate::settings;
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, chips, switch, ButtonKind, Probe};
 use crate::updater::download::Progress;
@@ -16,11 +17,14 @@ use crate::updater::UpdateError;
 use crate::version;
 
 const TAGLINE: &str = "A fast, themeable terminal with a brain.";
-const CHANNEL: &str = "Update channel";
-const UPDATES: &str = "Updates";
-const AUTO_UPDATE: &str = "Auto-update";
+const CHANNEL: Setting = Setting::new("Update channel", "");
+const UPDATES: Setting = Setting::new("Updates", "");
+const AUTO_UPDATE: Setting = Setting::new("Auto-update", "");
 const UNSTABLE_NOTE: &str = "Unstable builds are preview releases and may be rough.";
-const RELEASES: &str = "Releases";
+const RELEASES: Setting = Setting::new("Releases", "");
+
+const UPDATES_GROUP: Group = Group::new("Updates", &[&CHANNEL, &UPDATES, &AUTO_UPDATE, &RELEASES]);
+const LINKS_GROUP: Group = Group::new("Links", &[]);
 const PROGRESS_WIDTH: f32 = 120.0;
 const PROGRESS_HEIGHT: f32 = 4.0;
 const CONTROLS_GAP: f32 = 8.0;
@@ -167,15 +171,6 @@ impl About {
     }
 }
 
-fn row(title: &'static str, description: Option<&'static str>, control: gpui::AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: description.map(Into::into),
-        code: None,
-        control,
-    }
-}
-
 impl PageBody for About {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
@@ -189,7 +184,7 @@ impl PageBody for About {
             &[(Channel::Stable, "Stable"), (Channel::Unstable, "Unstable")],
             channel,
         )
-        .aria_label(CHANNEL)
+        .aria_label(CHANNEL.title)
         .on_select(|picked, _, cx| {
             let value = if picked == Channel::Unstable {
                 "unstable"
@@ -203,7 +198,7 @@ impl PageBody for About {
             "about-auto-update",
             current.config.updates.auto_check,
             false,
-            AUTO_UPDATE,
+            AUTO_UPDATE.title,
         )
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.updates.auto_check = on));
         let ui = updater::status(cx);
@@ -242,34 +237,14 @@ impl PageBody for About {
             .on_click(|_, cx| updater::reinstall_stable(cx)),
         );
         vec![
-            Section {
-                label: None,
-                body: Some(self.identity(cx)),
-                rows: Vec::new(),
-                footer: None,
-            },
-            Section {
-                label: Some("Updates".into()),
-                body: None,
-                rows: vec![
-                    row(CHANNEL, channel_note, chips.into_any_element()),
-                    Row {
-                        title: UPDATES.into(),
-                        description: Some(status.into()),
-                        code: None,
-                        control: update_controls(&ui, cx),
-                    },
-                    row(AUTO_UPDATE, None, auto.into_any_element()),
-                    row(RELEASES, None, releases.into_any_element()),
-                ],
-                footer: None,
-            },
-            Section {
-                label: Some("Links".into()),
-                body: Some(self.links()),
-                rows: Vec::new(),
-                footer: None,
-            },
+            Section::unlabelled().body(self.identity(cx)),
+            Section::new(UPDATES_GROUP).rows(vec![
+                Row::new(&CHANNEL, chips).describe(channel_note.map(Into::into)),
+                Row::new(&UPDATES, update_controls(&ui, cx)).describe(Some(status.into())),
+                Row::new(&AUTO_UPDATE, auto),
+                Row::new(&RELEASES, releases),
+            ]),
+            Section::new(LINKS_GROUP).body(self.links()),
         ]
     }
 

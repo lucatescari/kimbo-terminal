@@ -6,7 +6,9 @@ use gpui::prelude::*;
 use gpui::{div, px, AnyElement, App, Hsla, Rgba};
 use kimbo_config::look::Base;
 
-use super::model::{rank, score_command};
+use kimbo_core::matching::rank;
+
+use super::model::score_command;
 use crate::look::metrics::LINE;
 use crate::look::{self, text, Look, TokenKey};
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};

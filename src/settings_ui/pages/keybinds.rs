@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Subscription, Window,
 };
 
-use super::{PageBody, Section};
+use super::PageBody;
 use crate::keys::keymap;
 use crate::keys::{Category, ACTIONS};
 use crate::look::metrics::{LINE, SETTINGS_ROW_GAP};
@@ -18,6 +18,7 @@ use crate::look::ui::key_cap;
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::capture::{KeyCapture, PROMPT};
+use crate::settings_ui::setting::{Group, Section};
 use crate::settings_ui::SettingsView;
 use crate::ui::{
     button, context, density_row_pad, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
@@ -196,12 +197,10 @@ impl PageBody for Keybinds {
                 .enumerate()
                 .map(|(n, &ix)| self.row(ix, n + 1 == ixs.len(), cx))
                 .collect();
-            sections.push(Section {
-                label: Some(category.label().into()),
-                body: Some(div().flex().flex_col().children(rows).into_any_element()),
-                footer: None,
-                rows: Vec::new(),
-            });
+            sections.push(
+                Section::new(Group::new(category.label(), &[]))
+                    .body(div().flex().flex_col().children(rows).into_any_element()),
+            );
         }
         let reset = button("keybinds-reset", RESET, ButtonKind::Ghost, BUTTON_HEIGHT)
             .track_focus(&self.reset_focus)
@@ -209,12 +208,7 @@ impl PageBody for Keybinds {
                 keymap::reset(cx);
                 settings::update(cx, |s| s.config.keybindings.bindings.clear());
             });
-        sections.push(Section {
-            label: None,
-            body: Some(div().flex().child(reset).into_any_element()),
-            footer: None,
-            rows: Vec::new(),
-        });
+        sections.push(Section::unlabelled().body(div().flex().child(reset).into_any_element()));
         sections
     }
 

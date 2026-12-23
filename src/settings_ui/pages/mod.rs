@@ -15,28 +15,10 @@ mod workspaces;
 
 pub use font::font_choices;
 
-use gpui::{AnyElement, App, Context, FocusHandle, SharedString, Window};
+use gpui::{App, Context, FocusHandle, SharedString, Window};
 
+use super::setting::Section;
 use super::{SettingsPage, SettingsView};
-
-/// One row: title, optional description, and the control at the right.
-pub struct Row {
-    pub title: SharedString,
-    pub description: Option<SharedString>,
-    /// Shown after the description in Geist Mono 12 (a path).
-    pub code: Option<SharedString>,
-    pub control: AnyElement,
-}
-
-/// A run of rows under an optional section label, with optional content
-/// of its own (the theme cards) between the label and the rows.
-pub struct Section {
-    pub label: Option<SharedString>,
-    pub body: Option<AnyElement>,
-    pub rows: Vec<Row>,
-    /// Content after the rows (the shell integration's code block).
-    pub footer: Option<AnyElement>,
-}
 
 /// What a page holds: its controls (views that keep state, such as a
 /// select) and the rows it draws from them.

@@ -15,19 +15,24 @@ use gpui::{
     HighlightStyle, SharedString, StyledText, Subscription, WeakEntity, Window,
 };
 
-use super::{appearance, PageBody, Row, Section};
+use super::{appearance, PageBody};
 use crate::look::icons::Icon;
 use crate::look::metrics::RADIUS_CARD;
 use crate::look::skin::{self, Picture};
 use crate::look::{self, text, TokenKey};
 use crate::settings::{self, model::Settings, shell};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 
-const SHOW: &str = "Show Kimbo";
-const RESTS: &str = "Rest when idle";
-const CORNER: &str = "Corner";
-const SHELL: &str = "Enable shell integration";
+const SHOW: Setting = Setting::new("Show Kimbo", "");
+const RESTS: Setting = Setting::new("Rest when idle", "");
+const CORNER: Setting = Setting::new("Corner", "Where Kimbo docks inside the focused pane.");
+const SHELL: Setting = Setting::new("Enable shell integration", "");
+
+const WIDGET_GROUP: Group = Group::new("Widget", &[&SHOW, &RESTS, &CORNER]);
+const SKIN_GROUP: Group = Group::new(SKIN_SECTION, &[]);
+const SHELL_GROUP: Group = Group::new("Shell integration", &[&SHELL]);
 /// The skin picker's section (new in Kimbo 2).
 pub(super) const SKIN_SECTION: &str = "Choose your Kimbo";
 /// A skin card's picture box (the mascot contained in it).
@@ -103,7 +108,7 @@ impl Kimbo {
         let current = settings::current(cx).clone();
         let corner = cx.new(|cx| {
             Select::new(
-                CORNER,
+                CORNER.title,
                 options(&[
                     ("bottom_right", "Bottom right"),
                     ("bottom_left", "Bottom left"),
@@ -370,73 +375,39 @@ impl PageBody for Kimbo {
         while self.skin_focus.len() < skin::all().len() {
             self.skin_focus.push(cx.focus_handle());
         }
-        let show = switch("kimbo-enabled", current.config.kimbo.enabled, false, SHOW)
-            .track_focus(&self.show_focus)
-            .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.kimbo.enabled = on))
-            .into_any_element();
+        let show = switch(
+            "kimbo-enabled",
+            current.config.kimbo.enabled,
+            false,
+            SHOW.title,
+        )
+        .track_focus(&self.show_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.kimbo.enabled = on))
+        .into_any_element();
         let integration = switch(
             "kimbo-shell-integration",
             current.config.kimbo.shell_integration,
             false,
-            SHELL,
+            SHELL.title,
         )
         .track_focus(&self.shell_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.kimbo.shell_integration = on))
         .into_any_element();
-        let rests = switch("kimbo-rests", current.prefs.kimbo_rests, false, RESTS)
+        let rests = switch("kimbo-rests", current.prefs.kimbo_rests, false, RESTS.title)
             .track_focus(&self.rests_focus)
             .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.kimbo_rests = on))
             .into_any_element();
         let footer = self.footer(cx);
         vec![
-            Section {
-                label: Some("Widget".into()),
-                body: None,
-                rows: vec![
-                    Row {
-                        title: SHOW.into(),
-                        description: Some(
-                            "Hides the mascot without disabling the Kimbo system (shell integration, events)."
-                                .into(),
-                        ),
-                        code: None,
-                        control: show,
-                    },
-                    Row {
-                        title: RESTS.into(),
-                        description: Some(
-                            "After two minutes without typing, Kimbo falls asleep and lies still, which saves battery. Off: Kimbo keeps moving."
-                                .into(),
-                        ),
-                        code: None,
-                        control: rests,
-                    },
-                    Row {
-                        title: CORNER.into(),
-                        description: Some("Where Kimbo docks inside the focused pane.".into()),
-                        code: None,
-                        control: self.corner.clone().into_any_element(),
-                    },
-                ],
-                footer: None,
-            },
-            Section {
-                label: Some(SKIN_SECTION.into()),
-                body: Some(skin_cards(&current.prefs.kimbo_skin, &self.skin_focus, cx)),
-                footer: None,
-                rows: Vec::new(),
-            },
-            Section {
-                label: Some("Shell integration".into()),
-                body: Some(paragraph(cx)),
-                rows: vec![Row {
-                    title: SHELL.into(),
-                    description: None,
-                    code: None,
-                    control: integration,
-                }],
-                footer,
-            },
+            Section::new(WIDGET_GROUP).rows(vec![
+                    Row::new(&SHOW, show).describe(Some("Hides the mascot without disabling the Kimbo system (shell integration, events)."
+                                .into(),)),
+                    Row::new(&RESTS, rests).describe(Some("After two minutes without typing, Kimbo falls asleep and lies still, which saves battery. Off: Kimbo keeps moving."
+                                .into(),)),
+                    Row::new(&CORNER, self.corner.clone()),
+                ]),
+            Section::new(SKIN_GROUP).body(skin_cards(&current.prefs.kimbo_skin, &self.skin_focus, cx)),
+            Section::new(SHELL_GROUP).body(paragraph(cx)).rows(vec![Row::new(&SHELL, integration)]).footer(footer),
         ]
     }
 
@@ -448,9 +419,9 @@ impl PageBody for Kimbo {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out = vec![
-            (SHOW.into(), self.show_focus.clone()),
-            (RESTS.into(), self.rests_focus.clone()),
-            (CORNER.into(), self.corner.focus_handle(cx)),
+            (SHOW.title.into(), self.show_focus.clone()),
+            (RESTS.title.into(), self.rests_focus.clone()),
+            (CORNER.title.into(), self.corner.focus_handle(cx)),
         ];
         out.extend(
             skin::all()
@@ -458,7 +429,7 @@ impl PageBody for Kimbo {
                 .zip(&self.skin_focus)
                 .map(|(s, f)| (SharedString::from(s.name), f.clone())),
         );
-        out.push((SHELL.into(), self.shell_focus.clone()));
+        out.push((SHELL.title.into(), self.shell_focus.clone()));
         if self.source_line(cx).is_some() {
             out.push((COPY.into(), self.copy_focus.clone()));
         }
@@ -470,7 +441,7 @@ impl PageBody for Kimbo {
     /// `shell-error`: the failed install's message.
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
-            CORNER => Some(self.corner.read(cx).value().to_string()),
+            label if CORNER.is(label) => Some(self.corner.read(cx).value().to_string()),
             SKIN_SECTION => Some(
                 skin::skin(&settings::current(cx).prefs.kimbo_skin)
                     .name

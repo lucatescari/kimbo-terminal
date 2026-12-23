@@ -10,6 +10,7 @@ pub mod closed_tabs;
 pub mod document;
 pub mod excerpt;
 pub mod grid;
+pub mod matching;
 pub mod names;
 pub mod opening;
 pub mod overlays;

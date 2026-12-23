@@ -11,16 +11,20 @@ use gpui::{
     div, px, AnyElement, App, Context, FocusHandle, PathPromptOptions, SharedString, Window,
 };
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::look::icons::Icon;
 use crate::look::metrics::LINE;
 use crate::look::ui::tooltip;
 use crate::look::{self, text, TokenKey};
 use crate::settings::{self, model::Settings};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, density_row_pad, icon_button, switch, ButtonKind};
 
-const AUTO_DETECT: &str = "Auto-detect projects";
+const AUTO_DETECT: Setting = Setting::new("Auto-detect projects", "");
+
+const DETECTION_GROUP: Group = Group::new("Auto-detection", &[&AUTO_DETECT]);
+const SCAN_GROUP: Group = Group::new("Scan directories", &[]);
 const ADD: &str = "Add directory";
 const EMPTY: &str = "No scan directories.";
 /// The Move up / Move down buttons.
@@ -291,7 +295,7 @@ impl PageBody for Workspaces {
             "workspace-auto-detect",
             current.config.workspace.auto_detect,
             false,
-            AUTO_DETECT,
+            AUTO_DETECT.title,
         )
         .track_focus(&self.auto_detect_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.workspace.auto_detect = on))
@@ -326,48 +330,30 @@ impl PageBody for Workspaces {
                 });
             });
         vec![
-            Section {
-                label: Some("Auto-detection".into()),
-                body: None,
-                footer: None,
-                rows: vec![Row {
-                    title: AUTO_DETECT.into(),
-                    description: Some(
-                        "Kimbo scans listed folders for Git repos and shows them under ⌘K → Open project…"
-                            .into(),
-                    ),
-                    code: None,
-                    control: auto_detect,
-                }],
-            },
-            Section {
-                label: Some("Scan directories".into()),
-                body: Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(list)
-                        .child(
-                            div()
-                                .flex()
-                                .mt(px(ADD_MARGIN_TOP))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "scan-dir-add".into())
-                                        .child(add),
-                                ),
-                        )
-                        .into_any_element(),
-                ),
-                footer: None,
-                rows: Vec::new(),
-            },
+            Section::new(DETECTION_GROUP).rows(vec![Row::new(&AUTO_DETECT, auto_detect)
+                .describe(Some(
+                "Kimbo scans listed folders for Git repos and shows them under ⌘K → Open project…"
+                    .into(),
+            ))]),
+            Section::new(SCAN_GROUP).body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .child(
+                        div()
+                            .flex()
+                            .mt(px(ADD_MARGIN_TOP))
+                            .child(div().debug_selector(|| "scan-dir-add".into()).child(add)),
+                    )
+                    .into_any_element(),
+            ),
         ]
     }
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out: Vec<(SharedString, FocusHandle)> =
-            vec![(AUTO_DETECT.into(), self.auto_detect_focus.clone())];
+            vec![(AUTO_DETECT.title.into(), self.auto_detect_focus.clone())];
         let count = settings::current(cx).config.workspace.scan_dirs.len();
         for (n, f) in self.rows_focus.iter().take(count).enumerate() {
             out.push((format!("scan-dir-{n}-up").into(), f.up.clone()));

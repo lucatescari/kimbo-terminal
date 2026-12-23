@@ -18,31 +18,65 @@ use gpui::{
     Subscription, WeakEntity, Window,
 };
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::claude::monitor::ClaudeMonitor;
 use crate::look::{self, text, TokenKey};
 use crate::settings::model::{ClaudeResume, Settings, SplitTarget, Tri};
 use crate::settings::{self};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, switch, ButtonKind, Probe, Select, SelectEvent};
 
 use crate::claude::claude_install as shared;
 
-pub(crate) const HUD_ENABLED: &str = "Show Claude HUD when claude is running";
-pub(crate) const HUD_EXTENDED: &str = "Show extended fields";
-pub(crate) const HUD_PLAN: &str = "Show subscription plan";
-pub(crate) const RATE_LIMITS: &str = "Show Claude rate limits";
-pub(crate) const AUTO_SPLIT: &str = "Open branches and forks automatically";
-pub(crate) const SPLIT_TARGET: &str = "Open it in";
-pub(crate) const RESUME: &str = "Resume Claude sessions after a restart";
-pub(crate) const NOTIFY_STOP: &str = "Notify on turn finished";
-pub(crate) const NOTIFY_PERMISSION: &str = "Notify on permission needed";
-pub(crate) const NOTIFY_SOUND: &str = "Play sound on macOS notification";
-pub(crate) const HOOKS: &str = "Hooks install state";
-pub(crate) const ACCOUNT: &str = "Account info";
+const HUD_ENABLED: Setting = Setting::new(
+    "Show Claude HUD when claude is running",
+    "Per-pane status strip below the pane head.",
+);
+const HUD_EXTENDED: Setting = Setting::new(
+    "Show extended fields",
+    "Append permission mode and message / tool counts.",
+);
+const HUD_PLAN: Setting = Setting::new(
+    "Show subscription plan",
+    "Append the plan tier (e.g. \"max\") after the email.",
+);
+const RATE_LIMITS: Setting = Setting::new("Show Claude rate limits", "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.");
+const AUTO_SPLIT: Setting = Setting::new("Open branches and forks automatically", "When you run /branch, opens the original conversation beside it. When you run /fork, opens the background session it created.");
+const SPLIT_TARGET: Setting = Setting::new(
+    "Open it in",
+    "A split beside the current pane, or a tab of its own.",
+);
+const RESUME: Setting = Setting::new("Resume Claude sessions after a restart", "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.");
+const NOTIFY_STOP: Setting = Setting::new(
+    "Notify on turn finished",
+    "macOS notification when Claude finishes a turn.",
+);
+const NOTIFY_PERMISSION: Setting = Setting::new(
+    "Notify on permission needed",
+    "macOS notification when Claude is waiting for your approval.",
+);
+const NOTIFY_SOUND: Setting = Setting::new(
+    "Play sound on macOS notification",
+    "Plays the default macOS alert sound with each notification.",
+);
+const HOOKS: Setting = Setting::new(
+    "Hooks install state",
+    "Kimbo hooks into Claude Code's Stop and Notification events.",
+);
+const ACCOUNT: Setting = Setting::new("Account info", "Re-runs claude auth status.");
 
-const RATE_LIMITS_DESC: &str = "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.";
-const HOOKS_DESC: &str = "Kimbo hooks into Claude Code's Stop and Notification events.";
+const HUD_GROUP: Group = Group::new(
+    "HUD",
+    &[&HUD_ENABLED, &HUD_EXTENDED, &HUD_PLAN, &RATE_LIMITS],
+);
+const BRANCHES_GROUP: Group = Group::new("Branches & forks", &[&AUTO_SPLIT, &SPLIT_TARGET]);
+const RESTART_GROUP: Group = Group::new("Restart", &[&RESUME]);
+const NOTIFICATIONS_GROUP: Group = Group::new(
+    "Notifications",
+    &[&NOTIFY_STOP, &NOTIFY_PERMISSION, &NOTIFY_SOUND, &HOOKS],
+);
+const ACCOUNT_GROUP: Group = Group::new("Account", &[&ACCOUNT]);
 
 const REFRESH: &str = "Refresh";
 const REFRESHING: &str = "Refreshing\u{2026}";
@@ -149,15 +183,6 @@ fn resume_options() -> Vec<(SharedString, SharedString)> {
     .collect()
 }
 
-fn row(title: &'static str, description: impl Into<SharedString>, control: AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: Some(description.into()),
-        code: None,
-        control,
-    }
-}
-
 /// A disabled control is drawn at [`DISABLED_OPACITY`] (the switch draws
 /// no dimming of its own).
 fn dim(el: impl IntoElement, disabled: bool) -> AnyElement {
@@ -173,7 +198,7 @@ impl Claude {
         let current = settings::current(cx).clone();
         let target = cx.new(|cx| {
             Select::new(
-                SPLIT_TARGET,
+                SPLIT_TARGET.title,
                 target_options(),
                 current.prefs.claude_split_target.as_str().into(),
                 cx,
@@ -181,7 +206,7 @@ impl Claude {
         });
         let resume = cx.new(|cx| {
             Select::new(
-                RESUME,
+                RESUME.title,
                 resume_options(),
                 current.prefs.claude_resume.as_str().into(),
                 cx,
@@ -201,16 +226,16 @@ impl Claude {
         });
         let subscriptions = vec![target_changed, resume_changed];
         let focus = [
-            HUD_ENABLED,
-            HUD_EXTENDED,
-            HUD_PLAN,
-            RATE_LIMITS,
-            AUTO_SPLIT,
-            NOTIFY_STOP,
-            NOTIFY_PERMISSION,
-            NOTIFY_SOUND,
-            HOOKS,
-            ACCOUNT,
+            HUD_ENABLED.title,
+            HUD_EXTENDED.title,
+            HUD_PLAN.title,
+            RATE_LIMITS.title,
+            AUTO_SPLIT.title,
+            NOTIFY_STOP.title,
+            NOTIFY_PERMISSION.title,
+            NOTIFY_SOUND.title,
+            HOOKS.title,
+            ACCOUNT.title,
         ]
         .into_iter()
         .map(|l| (l, cx.focus_handle()))
@@ -279,8 +304,8 @@ impl Claude {
         let disabled = busy;
         let view = cx.entity().downgrade();
         let state = self.state.clone();
-        let el = switch("claude-rate-limits", on, disabled, RATE_LIMITS)
-            .track_focus(self.focus_of(RATE_LIMITS))
+        let el = switch("claude-rate-limits", on, disabled, RATE_LIMITS.title)
+            .track_focus(self.focus_of(RATE_LIMITS.title))
             .on_toggle(move |on, _, cx| set_rate_limits(on, &state, &view, cx));
         dim(el, disabled)
     }
@@ -337,7 +362,7 @@ impl Claude {
             ButtonKind::Ghost,
             BUTTON_HEIGHT,
         )
-        .track_focus(self.focus_of(HOOKS))
+        .track_focus(self.focus_of(HOOKS.title))
         .disabled(busy);
         let view = cx.entity().downgrade();
         let state = self.state.clone();
@@ -364,7 +389,7 @@ impl Claude {
             ButtonKind::Ghost,
             BUTTON_HEIGHT,
         )
-        .track_focus(self.focus_of(ACCOUNT))
+        .track_focus(self.focus_of(ACCOUNT.title))
         .disabled(!idle)
         .on_click(move |_, cx| refresh(&state, &view, cx))
         .into_any_element()
@@ -567,47 +592,39 @@ fn run_hooks(
 impl Claude {
     fn hud_section(&self, current: &Settings, cx: &mut Context<SettingsView>) -> Section {
         let p = &current.prefs;
-        Section {
-            label: Some("HUD".into()),
-            body: None,
-            footer: None,
-            rows: vec![
-                row(
-                    HUD_ENABLED,
-                    "Per-pane status strip below the pane head.",
-                    self.pref_switch(
-                        "claude-hud",
-                        HUD_ENABLED,
-                        p.claude_hud_enabled,
-                        false,
-                        |s, on| s.prefs.claude_hud_enabled = on,
-                    ),
+        Section::new(HUD_GROUP).rows(vec![
+            Row::new(
+                &HUD_ENABLED,
+                self.pref_switch(
+                    "claude-hud",
+                    HUD_ENABLED.title,
+                    p.claude_hud_enabled,
+                    false,
+                    |s, on| s.prefs.claude_hud_enabled = on,
                 ),
-                row(
-                    HUD_EXTENDED,
-                    "Append permission mode and message / tool counts.",
-                    self.pref_switch(
-                        "claude-hud-extended",
-                        HUD_EXTENDED,
-                        p.claude_hud_extended,
-                        false,
-                        |s, on| s.prefs.claude_hud_extended = on,
-                    ),
+            ),
+            Row::new(
+                &HUD_EXTENDED,
+                self.pref_switch(
+                    "claude-hud-extended",
+                    HUD_EXTENDED.title,
+                    p.claude_hud_extended,
+                    false,
+                    |s, on| s.prefs.claude_hud_extended = on,
                 ),
-                row(
-                    HUD_PLAN,
-                    "Append the plan tier (e.g. \"max\") after the email.",
-                    self.pref_switch(
-                        "claude-hud-plan",
-                        HUD_PLAN,
-                        p.claude_hud_show_plan,
-                        false,
-                        |s, on| s.prefs.claude_hud_show_plan = on,
-                    ),
+            ),
+            Row::new(
+                &HUD_PLAN,
+                self.pref_switch(
+                    "claude-hud-plan",
+                    HUD_PLAN.title,
+                    p.claude_hud_show_plan,
+                    false,
+                    |s, on| s.prefs.claude_hud_show_plan = on,
                 ),
-                row(RATE_LIMITS, RATE_LIMITS_DESC, self.rate_switch(current, cx)),
-            ],
-        }
+            ),
+            Row::new(&RATE_LIMITS, self.rate_switch(current, cx)),
+        ])
     }
 }
 
@@ -618,90 +635,54 @@ impl PageBody for Claude {
         let both_off = p.notify_on_stop != Tri::On && p.notify_on_permission != Tri::On;
         vec![
             self.hud_section(&current, cx),
-            Section {
-                label: Some("Branches & forks".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        AUTO_SPLIT,
-                        "When you run /branch, opens the original conversation beside it. When you run /fork, opens the background session it created.",
-                        self.pref_switch(
-                            "claude-auto-split",
-                            AUTO_SPLIT,
-                            p.claude_auto_split_branches,
-                            false,
-                            |s, on| s.prefs.claude_auto_split_branches = on,
-                        ),
+            Section::new(BRANCHES_GROUP).rows(vec![
+                Row::new(
+                    &AUTO_SPLIT,
+                    self.pref_switch(
+                        "claude-auto-split",
+                        AUTO_SPLIT.title,
+                        p.claude_auto_split_branches,
+                        false,
+                        |s, on| s.prefs.claude_auto_split_branches = on,
                     ),
-                    row(
-                        SPLIT_TARGET,
-                        "A split beside the current pane, or a tab of its own.",
-                        self.target.clone().into_any_element(),
+                ),
+                Row::new(&SPLIT_TARGET, self.target.clone()),
+            ]),
+            Section::new(RESTART_GROUP).rows(vec![Row::new(&RESUME, self.resume.clone())]),
+            Section::new(NOTIFICATIONS_GROUP).rows(vec![
+                Row::new(
+                    &NOTIFY_STOP,
+                    self.notify_switch(
+                        "claude-notify-stop",
+                        NOTIFY_STOP.title,
+                        p.notify_on_stop == Tri::On,
+                        |s, t| s.prefs.notify_on_stop = t,
+                        cx,
                     ),
-                ],
-            },
-            Section {
-                label: Some("Restart".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    RESUME,
-                    "Ask shows a message to click. Automatically starts each session in its old pane when Kimbo opens, at most 8.",
-                    self.resume.clone().into_any_element(),
-                )],
-            },
-            Section {
-                label: Some("Notifications".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        NOTIFY_STOP,
-                        "macOS notification when Claude finishes a turn.",
-                        self.notify_switch(
-                            "claude-notify-stop",
-                            NOTIFY_STOP,
-                            p.notify_on_stop == Tri::On,
-                            |s, t| s.prefs.notify_on_stop = t,
-                            cx,
-                        ),
+                ),
+                Row::new(
+                    &NOTIFY_PERMISSION,
+                    self.notify_switch(
+                        "claude-notify-permission",
+                        NOTIFY_PERMISSION.title,
+                        p.notify_on_permission == Tri::On,
+                        |s, t| s.prefs.notify_on_permission = t,
+                        cx,
                     ),
-                    row(
-                        NOTIFY_PERMISSION,
-                        "macOS notification when Claude is waiting for your approval.",
-                        self.notify_switch(
-                            "claude-notify-permission",
-                            NOTIFY_PERMISSION,
-                            p.notify_on_permission == Tri::On,
-                            |s, t| s.prefs.notify_on_permission = t,
-                            cx,
-                        ),
+                ),
+                Row::new(
+                    &NOTIFY_SOUND,
+                    self.pref_switch(
+                        "claude-notify-sound",
+                        NOTIFY_SOUND.title,
+                        p.notify_sound_enabled,
+                        both_off,
+                        |s, on| s.prefs.notify_sound_enabled = on,
                     ),
-                    row(
-                        NOTIFY_SOUND,
-                        "Plays the default macOS alert sound with each notification.",
-                        self.pref_switch(
-                            "claude-notify-sound",
-                            NOTIFY_SOUND,
-                            p.notify_sound_enabled,
-                            both_off,
-                            |s, on| s.prefs.notify_sound_enabled = on,
-                        ),
-                    ),
-                    row(HOOKS, HOOKS_DESC, self.hooks_control(cx)),
-                ],
-            },
-            Section {
-                label: Some("Account".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    ACCOUNT,
-                    "Re-runs claude auth status.",
-                    self.refresh_button(cx),
-                )],
-            },
+                ),
+                Row::new(&HOOKS, self.hooks_control(cx)),
+            ]),
+            Section::new(ACCOUNT_GROUP).rows(vec![Row::new(&ACCOUNT, self.refresh_button(cx))]),
         ]
     }
 
@@ -727,10 +708,13 @@ impl PageBody for Claude {
             .collect();
         let at = out
             .iter()
-            .position(|(l, _)| l.as_ref() == AUTO_SPLIT)
+            .position(|(l, _)| l.as_ref() == AUTO_SPLIT.title)
             .map_or(out.len(), |i| i + 1);
-        out.insert(at, (SPLIT_TARGET.into(), self.target.focus_handle(cx)));
-        out.insert(at + 1, (RESUME.into(), self.resume.focus_handle(cx)));
+        out.insert(
+            at,
+            (SPLIT_TARGET.title.into(), self.target.focus_handle(cx)),
+        );
+        out.insert(at + 1, (RESUME.title.into(), self.resume.focus_handle(cx)));
         out
     }
 
@@ -738,10 +722,10 @@ impl PageBody for Claude {
     /// button's text; `Hooks install state`: the status and the button.
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
-            SPLIT_TARGET => Some(self.target.read(cx).value().to_string()),
-            RESUME => Some(self.resume.read(cx).value().to_string()),
-            ACCOUNT => Some(self.refresh_label().to_string()),
-            HOOKS => {
+            label if SPLIT_TARGET.is(label) => Some(self.target.read(cx).value().to_string()),
+            label if RESUME.is(label) => Some(self.resume.read(cx).value().to_string()),
+            label if ACCOUNT.is(label) => Some(self.refresh_label().to_string()),
+            label if HOOKS.is(label) => {
                 let s = self.state.borrow();
                 Some(format!(
                     "{} | {}",

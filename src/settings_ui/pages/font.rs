@@ -9,20 +9,25 @@ use gpui::{div, px, AnyElement, App, Context, Entity, FocusHandle, Focusable, Sh
 use gpui::{Hsla, Subscription, Window};
 use kimbo_config::look::{GEIST_MONO, JETBRAINS_MONO};
 
-use super::{PageBody, Row, Section};
+use super::PageBody;
 use crate::look::cell_font::{cell_font, choose_family};
 use crate::look::fonts::installed_families;
 use crate::look::metrics::{LINE, RADIUS_CARD};
 use crate::look::{self, TokenKey};
 use crate::settings::model::{FONT_SIZE, LINE_HEIGHT};
 use crate::settings::{self, model::Settings};
+use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{switch, NumberField, NumberFieldEvent, Select, SelectEvent};
 
-const FAMILY: &str = "Terminal font";
-const SIZE: &str = "Size";
-const LINE_HEIGHT_LABEL: &str = "Line height";
-const LIGATURES: &str = "Enable ligatures";
+const FAMILY: Setting = Setting::new("Terminal font", "");
+const SIZE: Setting = Setting::new("Size", "12–20px works well on retina displays.");
+const LINE_HEIGHT_LABEL: Setting = Setting::new("Line height", "");
+const LIGATURES: Setting = Setting::new("Enable ligatures", "Renders →, =>, ≠, etc. as glyphs.");
+
+const FAMILY_GROUP: Group = Group::new("Family", &[&FAMILY, &SIZE, &LINE_HEIGHT_LABEL]);
+const RENDERING_GROUP: Group = Group::new("Rendering", &[&LIGATURES]);
+const PREVIEW_GROUP: Group = Group::new("Preview", &[]);
 
 /// Kimbo 1's font list after Geist Mono, offered when installed or bundled.
 const TODAYS_FAMILIES: [&str; 12] = [
@@ -83,12 +88,22 @@ impl Font {
     pub(super) fn new(_window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
         let font = settings::current(cx).config.font.clone();
         let options = family_options(cx, &font.family);
-        let family = cx.new(|cx| Select::new(FAMILY, options, font.family.clone().into(), cx));
+        let family =
+            cx.new(|cx| Select::new(FAMILY.title, options, font.family.clone().into(), cx));
         let (min, max, step) = FONT_SIZE;
-        let size = cx.new(|cx| NumberField::new(SIZE, min, max, step, font.size, 1, cx));
+        let size = cx.new(|cx| NumberField::new(SIZE.title, min, max, step, font.size, 1, cx));
         let (min, max, step) = LINE_HEIGHT;
-        let line_height = cx
-            .new(|cx| NumberField::new(LINE_HEIGHT_LABEL, min, max, step, font.line_height, 2, cx));
+        let line_height = cx.new(|cx| {
+            NumberField::new(
+                LINE_HEIGHT_LABEL.title,
+                min,
+                max,
+                step,
+                font.line_height,
+                2,
+                cx,
+            )
+        });
         let subscriptions = vec![
             cx.subscribe(&family, |_, _, event: &SelectEvent, cx| {
                 let SelectEvent::Changed(value) = event;
@@ -155,15 +170,6 @@ fn preview(settings: &Settings, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn row(title: &'static str, description: Option<&'static str>, control: AnyElement) -> Row {
-    Row {
-        title: title.into(),
-        description: description.map(Into::into),
-        code: None,
-        control,
-    }
-}
-
 impl PageBody for Font {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
@@ -171,46 +177,19 @@ impl PageBody for Font {
             "font-ligatures",
             current.config.font.ligatures,
             false,
-            LIGATURES,
+            LIGATURES.title,
         )
         .track_focus(&self.ligatures_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.font.ligatures = on))
         .into_any_element();
         vec![
-            Section {
-                label: Some("Family".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(FAMILY, None, self.family.clone().into_any_element()),
-                    row(
-                        SIZE,
-                        Some("12–20px works well on retina displays."),
-                        self.size.clone().into_any_element(),
-                    ),
-                    row(
-                        LINE_HEIGHT_LABEL,
-                        None,
-                        self.line_height.clone().into_any_element(),
-                    ),
-                ],
-            },
-            Section {
-                label: Some("Rendering".into()),
-                body: None,
-                footer: None,
-                rows: vec![row(
-                    LIGATURES,
-                    Some("Renders →, =>, ≠, etc. as glyphs."),
-                    ligatures,
-                )],
-            },
-            Section {
-                label: Some("Preview".into()),
-                body: Some(preview(&current, cx)),
-                footer: None,
-                rows: Vec::new(),
-            },
+            Section::new(FAMILY_GROUP).rows(vec![
+                Row::new(&FAMILY, self.family.clone()),
+                Row::new(&SIZE, self.size.clone()),
+                Row::new(&LINE_HEIGHT_LABEL, self.line_height.clone()),
+            ]),
+            Section::new(RENDERING_GROUP).rows(vec![Row::new(&LIGATURES, ligatures)]),
+            Section::new(PREVIEW_GROUP).body(preview(&current, cx)),
         ]
     }
 
@@ -228,18 +207,21 @@ impl PageBody for Font {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         vec![
-            (FAMILY.into(), self.family.focus_handle(cx)),
-            (SIZE.into(), self.size.focus_handle(cx)),
-            (LINE_HEIGHT_LABEL.into(), self.line_height.focus_handle(cx)),
-            (LIGATURES.into(), self.ligatures_focus.clone()),
+            (FAMILY.title.into(), self.family.focus_handle(cx)),
+            (SIZE.title.into(), self.size.focus_handle(cx)),
+            (
+                LINE_HEIGHT_LABEL.title.into(),
+                self.line_height.focus_handle(cx),
+            ),
+            (LIGATURES.title.into(), self.ligatures_focus.clone()),
         ]
     }
 
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
-            FAMILY => Some(self.family.read(cx).value().to_string()),
-            SIZE => Some(self.size.read(cx).text(cx)),
-            LINE_HEIGHT_LABEL => Some(self.line_height.read(cx).text(cx)),
+            label if FAMILY.is(label) => Some(self.family.read(cx).value().to_string()),
+            label if SIZE.is(label) => Some(self.size.read(cx).text(cx)),
+            label if LINE_HEIGHT_LABEL.is(label) => Some(self.line_height.read(cx).text(cx)),
             _ => None,
         }
     }
