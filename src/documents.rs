@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{RenderImage, SvgRenderer};
-use kimbo_core::document::{self, link_to, Destination, Document, Kind};
+use kimbo_core::document::{self, is_markdown, link_to, Destination, Document, Kind};
+use kimbo_core::showing::Refusal;
 
 use crate::links::preview;
 use crate::links::read::read_file;
@@ -61,6 +62,25 @@ pub fn read(path: &Path) -> Version {
 /// The file's new version, when it is no longer `known`.
 pub fn read_again(path: &Path, known: Option<Stamp>) -> Option<Version> {
     (stamp(path) != known).then(|| read(path))
+}
+
+/// The real path of `path`, when a program may have it shown.
+pub fn may_show(path: &Path, home: Option<&Path>) -> Result<PathBuf, Refusal> {
+    let real = path.canonicalize().map_err(|_| Refusal::NoFile)?;
+    if !is_markdown(&real) {
+        return Err(Refusal::NotMarkdown);
+    }
+    if !may_open(&real, home) {
+        return Err(Refusal::NotAllowed);
+    }
+    let meta = std::fs::metadata(&real).map_err(|_| Refusal::NoFile)?;
+    if !meta.is_file() {
+        return Err(Refusal::NoFile);
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    Ok(real)
 }
 
 /// `link`, written in the document `from`, as an absolute path.

@@ -15,6 +15,8 @@
 //!
 //! It only hands things to a bundle with Kimbo's id.
 //!
+//! `kimbo show <file>` is a command of its own ([`show`]).
+//!
 //! [`install_cli`] puts a symlink `<link_dir>/kimbo` to the launcher, only
 //! when the user clicks Install in Settings > Advanced. A file there that
 //! is not our link is never replaced (Kimbo 1's `kimbo` CLI included).
@@ -24,6 +26,8 @@ use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+pub mod show;
 
 pub const CLI_NAME: &str = "kimbo";
 
@@ -40,14 +44,17 @@ const LAUNCHER_IN_CONTENTS: &str = "Resources/bin";
 fn usage() -> String {
     format!(
         "Usage: {CLI_NAME} [--new-window] [<folder>...]\n\
+         \x20      {CLI_NAME} {show} <file.md>\n\
          \n\
          Opens each folder, or the current folder, in a new {app} tab.\n\
+         With {show}, shows a Markdown file beside this terminal.\n\
          \n\
          Options:\n\
          \x20 --new-window   Open in a new window ({app} asks first)\n\
          \x20 -h, --help     Show this help\n\
          \x20 -v, --version  Show the version\n",
-        app = crate::APP_NAME
+        app = crate::APP_NAME,
+        show = show::SHOW
     )
 }
 

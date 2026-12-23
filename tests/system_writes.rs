@@ -644,13 +644,14 @@ mod notify_socket {
     use kimbo::claude::monitor::{ClaudeMonitor, HUD_POLL};
     use kimbo::claude::notify::{NotifyEvent, NotifyKind};
     use kimbo::claude::notify_socket::{
-        clear_stale_socket, socket_path, ClearError, NotifyListener, MAX_CONNECTIONS,
+        clear_stale_socket, socket_path, ClearError, Incoming, NotifyListener, MAX_CONNECTIONS,
     };
     use kimbo::claude::probe::ProcessTable;
     use kimbo::claude::{ClaudeEnv, ClaudeHome};
     use kimbo::settings::{self, model::Tri};
     use kimbo::{open_main_window, TerminalLaunch};
     use kimbo_claude_notify::{encode_event_line, HookPayload, NotifyKind as HookKind};
+    use kimbo_core::showing::Reply;
 
     /// Held while a test here spawns a process or binds a socket that
     /// must not leak into one.
@@ -698,12 +699,12 @@ mod notify_socket {
     }
 
     fn recv_within(
-        rx: &async_channel::Receiver<NotifyEvent>,
+        rx: &async_channel::Receiver<Incoming>,
         within: Duration,
     ) -> Option<NotifyEvent> {
         let deadline = Instant::now() + within;
         loop {
-            if let Ok(ev) = rx.try_recv() {
+            if let Ok(Incoming::Event(ev)) = rx.try_recv() {
                 return Some(ev);
             }
             if Instant::now() > deadline {
@@ -747,6 +748,46 @@ mod notify_socket {
                 about: None,
             }
         );
+    }
+
+    /// Sends a request to show `/a/plan.md`, and gives what comes back.
+    fn ask(path: &Path) -> String {
+        let mut stream = UnixStream::connect(path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(b"{\"kind\":\"show\",\"path\":\"/a/plan.md\",\"pid\":7}\n")
+            .unwrap();
+        let mut answer = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut answer).unwrap();
+        answer
+    }
+
+    #[test]
+    fn a_request_to_show_a_file_is_answered() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let (tx, rx) = async_channel::bounded(64);
+        let listener = NotifyListener::spawn(path.clone(), tx).expect("binds");
+        let app = std::thread::spawn(move || {
+            let mut asked = 0;
+            while let Ok(Incoming::Show(show)) = rx.recv_blocking() {
+                assert_eq!(show.request.path, Path::new("/a/plan.md"));
+                assert_eq!((show.request.pid, &show.request.session), (7, &None));
+                asked += 1;
+                show.answer(Reply(Ok(())));
+            }
+            asked
+        });
+        assert_eq!(ask(&path), "{\"ok\":true}\n");
+        let answers: Vec<String> = (0..20).map(|_| ask(&path)).collect();
+        assert!(
+            answers.contains(&"{\"ok\":false,\"why\":\"too-many\"}\n".to_owned()),
+            "a flood is refused: {answers:?}"
+        );
+        drop(listener);
+        assert!(app.join().unwrap() < 20);
     }
 
     #[test]
@@ -1022,7 +1063,7 @@ mod notify_socket {
         let (tx, rx) = async_channel::bounded(2048);
         let _listener = NotifyListener::spawn(path, tx).expect("binds");
         std::thread::spawn(move || {
-            while let Ok(ev) = rx.recv_blocking() {
+            while let Ok(Incoming::Event(ev)) = rx.recv_blocking() {
                 println!("ev {}", ev.session_id);
             }
         });
@@ -1882,7 +1923,7 @@ mod claude_install {
     /// Stop payload on stdin: the event reaches the notify listener.
     #[test]
     fn real_sidecar_reaches_the_socket() {
-        use kimbo::claude::notify_socket::{socket_path, NotifyListener};
+        use kimbo::claude::notify_socket::{socket_path, Incoming, NotifyListener};
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         let tmp = Tmp::new();
@@ -1937,7 +1978,7 @@ mod claude_install {
         assert!(child.wait().unwrap().success());
         let deadline = Instant::now() + Duration::from_secs(5);
         let ev = loop {
-            if let Ok(ev) = rx.try_recv() {
+            if let Ok(Incoming::Event(ev)) = rx.try_recv() {
                 break ev;
             }
             assert!(Instant::now() < deadline, "no event from the real sidecar");

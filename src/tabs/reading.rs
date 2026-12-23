@@ -5,13 +5,24 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
 use kimbo_core::reading::{self, Stop};
+use kimbo_core::showing::Open;
 
 use super::{Tab, Tabs, TabsHost};
 use crate::panes::PaneId;
 use crate::reader::{ReaderEvent, ReaderView};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenedBy {
+    User,
+    /// `kimbo show`.
+    Program,
+}
+
 pub(super) struct Reader {
     view: Entity<ReaderView>,
+    /// The file a program opened. A link the user follows leads away from
+    /// it, and that file is the user's.
+    shown: Option<PathBuf>,
     /// It has the tab's keys, not the focused pane.
     in_use: bool,
     _events: Subscription,
@@ -87,18 +98,38 @@ impl Tabs {
         self.tabs[self.active()].reader.as_ref().map(|r| &r.view)
     }
 
+    /// Hands `f` the file tab `ix` shows.
+    pub(crate) fn with_open_file<R>(
+        &self,
+        ix: usize,
+        cx: &App,
+        f: impl FnOnce(Option<Open>) -> R,
+    ) -> R {
+        f(self.tabs[ix].reader.as_ref().map(|reader| {
+            let path = reader.view.read(cx).path();
+            Open {
+                path,
+                by_program: reader.shown.as_deref() == Some(path),
+                has_keys: reader.in_use,
+            }
+        }))
+    }
+
     /// Shows `path` in tab `ix`, in place of the file it shows. `on_event`
     /// hears what the reader asks for.
     pub(crate) fn read<H: TabsHost>(
         &mut self,
         ix: usize,
         path: PathBuf,
+        by: OpenedBy,
         on_event: impl Fn(&mut H, &Entity<ReaderView>, &ReaderEvent, &mut Context<H>) + 'static,
         cx: &mut Context<H>,
     ) {
         let front = ix == self.active();
+        let shown = (by == OpenedBy::Program).then(|| path.clone());
         let tab = &mut self.tabs[ix];
-        if let Some(reader) = &tab.reader {
+        if let Some(reader) = &mut tab.reader {
+            reader.shown = shown;
             reader.view.update(cx, |view, cx| view.open(path, None, cx));
         } else {
             let view = cx.new(|cx| ReaderView::new(path, cx));
@@ -107,6 +138,7 @@ impl Tabs {
             });
             tab.reader = Some(Reader {
                 view,
+                shown,
                 in_use: false,
                 _events: events,
             });

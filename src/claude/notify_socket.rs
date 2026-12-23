@@ -1,6 +1,7 @@
 //! The notify socket, `~/.kimbo/notify.sock` (Kimbo 1's path): Claude's hook sidecar
 //! (`kimbo-claude-notify`) writes one JSON line per event, and the event
-//! goes to [`crate::claude::notify::deliver`].
+//! goes to [`crate::claude::notify::deliver`]. `kimbo show` writes one line
+//! too, which goes to [`crate::claude::show::answer`], and gets one back.
 //!
 //! Every peer is untrusted, so:
 //! - the folder is ours and 0700 (made so, or tightened; a symlink or a
@@ -16,24 +17,33 @@
 //!   through a channel the UI drains, never blocking either side: a
 //!   full channel drops the event;
 //! - an event can only paint a badge, a toast or a notification for a
-//!   pane that runs that session now. It never runs anything.
+//!   pane that runs that session now;
+//! - a request to show a file can only put a Markdown file beside the
+//!   terminal it comes from, without the keys and never over a file the
+//!   user opened ([`kimbo_core::showing::decide`]), at most
+//!   [`SHOWS_PER_SEC`] a second. Its answer is a yes or a reason, never
+//!   anything read from the file;
+//! - nothing that arrives here runs anything.
 //!
 //! On drop (and on Quit or the restart into an update) the listener stops
 //! and unlinks the socket only if the file is still the one it bound.
 
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context as _};
 use gpui::{App, AsyncApp, Global};
+use kimbo_core::showing::{Refusal, Reply, Request};
 
 use crate::claude::notify::{deliver, parse_event_line, NotifyEvent};
+use crate::claude::show;
 use crate::log_err::ResultExt as _;
 
 /// The longest line read; a longer one is dropped with its connection.
@@ -48,11 +58,52 @@ pub const READ_DEADLINE: Duration = Duration::from_secs(2);
 /// right after a flood still gets through.
 pub const EVENTS_PER_SEC: f64 = 1000.0;
 pub const EVENT_BURST: f64 = 1000.0;
+/// Requests to show a file a second, after a burst of [`SHOW_BURST`]; more
+/// are refused.
+pub const SHOWS_PER_SEC: f64 = 1.0;
+pub const SHOW_BURST: f64 = 3.0;
+/// How long the app may take to answer a request.
+pub const ANSWER_DEADLINE: Duration = Duration::from_secs(4);
 /// Events waiting for the UI; more are dropped.
 pub const CHANNEL_CAPACITY: usize = 64;
 /// After an accept error (out of file descriptors), the accept loop
 /// waits this long before trying again.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+
+/// What a peer sent.
+pub enum Incoming {
+    Event(NotifyEvent),
+    Show(Asked),
+}
+
+impl Incoming {
+    fn parse(line: &str) -> Option<(Incoming, Option<Receiver<Reply>>)> {
+        if let Some(request) = Request::parse(line) {
+            let (asked, answer) = Asked::new(request);
+            return Some((Incoming::Show(asked), Some(answer)));
+        }
+        parse_event_line(line).map(|event| (Incoming::Event(event), None))
+    }
+}
+
+/// A request whose sender waits for the answer.
+pub struct Asked {
+    pub request: Request,
+    reply: SyncSender<Reply>,
+}
+
+impl Asked {
+    /// With the end the answer arrives at.
+    pub fn new(request: Request) -> (Asked, Receiver<Reply>) {
+        let (reply, answer) = sync_channel(1);
+        (Asked { request, reply }, answer)
+    }
+
+    /// Nobody may be waiting any more.
+    pub fn answer(self, reply: Reply) {
+        self.reply.try_send(reply).ok();
+    }
+}
 
 /// `<home>/.kimbo/notify.sock`, where the sidecar writes.
 pub fn socket_path(home: &Path) -> PathBuf {
@@ -217,16 +268,20 @@ fn lock_beside(path: &Path) -> anyhow::Result<StartLock> {
     }
 }
 
-/// A token bucket: [`EVENTS_PER_SEC`], burst [`EVENT_BURST`].
+/// A token bucket: `per_sec` a second, after a burst.
 struct Rate {
+    per_sec: f64,
+    burst: f64,
     tokens: f64,
     at: Instant,
 }
 
 impl Rate {
-    fn new(now: Instant) -> Self {
+    fn new(per_sec: f64, burst: f64, now: Instant) -> Self {
         Rate {
-            tokens: EVENT_BURST,
+            per_sec,
+            burst,
+            tokens: burst,
             at: now,
         }
     }
@@ -236,8 +291,8 @@ impl Rate {
     }
 
     fn take_at(&mut self, now: Instant) -> bool {
-        let refill = now.saturating_duration_since(self.at).as_secs_f64() * EVENTS_PER_SEC;
-        self.tokens = (self.tokens + refill).min(EVENT_BURST);
+        let refill = now.saturating_duration_since(self.at).as_secs_f64() * self.per_sec;
+        self.tokens = (self.tokens + refill).min(self.burst);
         self.at = self.at.max(now);
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
@@ -265,7 +320,7 @@ impl NotifyListener {
     /// app runs on without events).
     pub fn spawn(
         path: PathBuf,
-        sink: async_channel::Sender<NotifyEvent>,
+        sink: async_channel::Sender<Incoming>,
     ) -> anyhow::Result<NotifyListener> {
         let dir = path
             .parent()
@@ -361,11 +416,15 @@ impl Drop for NotifyListener {
 
 fn accept_loop(
     listener: UnixListener,
-    sink: async_channel::Sender<NotifyEvent>,
+    sink: async_channel::Sender<Incoming>,
     stop: Arc<AtomicBool>,
 ) {
     let live = Arc::new(AtomicUsize::new(0));
-    let rate = Arc::new(Mutex::new(Rate::new(Instant::now())));
+    let now = Instant::now();
+    let rates = Arc::new(Rates {
+        events: Mutex::new(Rate::new(EVENTS_PER_SEC, EVENT_BURST, now)),
+        shows: Mutex::new(Rate::new(SHOWS_PER_SEC, SHOW_BURST, now)),
+    });
     loop {
         let accepted = listener.accept();
         if stop.load(Ordering::SeqCst) {
@@ -387,7 +446,7 @@ fn accept_loop(
         // The slot is given back when the guard drops: at the reader's
         // end, on a panic, or here when the thread cannot start.
         let slot = Slot::take(&live);
-        let (rate, sink) = (rate.clone(), sink.clone());
+        let (rates, sink) = (rates.clone(), sink.clone());
         let spawned = std::thread::Builder::new()
             .name("kimbo-notify-peer".into())
             .spawn(move || {
@@ -396,21 +455,54 @@ fn accept_loop(
                 if tests::PANIC_IN_READER.load(Ordering::SeqCst) {
                     panic!("test: reader panics");
                 }
-                if let Some(ev) = read_event(stream) {
-                    let allowed = rate.lock().map(|mut r| r.take()).unwrap_or(false);
-                    if allowed {
-                        if sink.try_send(ev).is_err() {
-                            log::debug!("notify socket: event dropped (UI behind)");
-                        }
-                    } else {
-                        log::debug!("notify socket: event dropped (rate)");
-                    }
-                }
+                serve(stream, &rates, &sink);
             });
         if let Err(e) = spawned {
             log::debug!("notify socket: no reader thread: {e}");
         }
     }
+}
+
+struct Rates {
+    events: Mutex<Rate>,
+    shows: Mutex<Rate>,
+}
+
+/// One connection: hands what it sent to the UI and, for a request, writes
+/// the answer back.
+fn serve(mut stream: UnixStream, rates: &Rates, sink: &async_channel::Sender<Incoming>) {
+    let Some(line) = read_line(&mut stream) else {
+        return;
+    };
+    let Some((incoming, answer)) = Incoming::parse(&line) else {
+        log::debug!("notify socket: a line that is no event was dropped");
+        return;
+    };
+    let rate = match incoming {
+        Incoming::Event(_) => &rates.events,
+        Incoming::Show(_) => &rates.shows,
+    };
+    let allowed = rate.lock().map(|mut r| r.take()).unwrap_or(false);
+    let sent = allowed && sink.try_send(incoming).is_ok();
+    if !sent {
+        log::debug!("notify socket: a line was dropped (too many)");
+    }
+    let Some(answer) = answer else {
+        return;
+    };
+    let reply = if sent {
+        answer
+            .recv_timeout(ANSWER_DEADLINE)
+            .unwrap_or(Reply(Err(Refusal::Failed)))
+    } else {
+        Reply(Err(Refusal::TooMany))
+    };
+    // As for the read timeout: refused once the peer has closed, and the
+    // write fails at once then.
+    stream.set_write_timeout(Some(READ_DEADLINE)).ok();
+    stream
+        .write_all(format!("{}\n", reply.line()).as_bytes())
+        .ok();
 }
 
 /// One of the [`MAX_CONNECTIONS`] reader slots, given back on drop.
@@ -431,8 +523,8 @@ impl Drop for Slot {
 
 /// Reads one line (one event per connection, as the sidecar writes it)
 /// within [`READ_DEADLINE`]; `None` for a line over [`MAX_LINE`], one
-/// that is not UTF-8 or does not parse, or no line in time.
-fn read_event(mut stream: UnixStream) -> Option<NotifyEvent> {
+/// that is not UTF-8, or no line in time.
+fn read_line(stream: &mut UnixStream) -> Option<String> {
     let deadline = Instant::now() + READ_DEADLINE;
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
@@ -465,12 +557,8 @@ fn read_event(mut stream: UnixStream) -> Option<NotifyEvent> {
     if end > MAX_LINE {
         return None;
     }
-    let line = std::str::from_utf8(&buf[..end]).ok()?;
-    let ev = parse_event_line(line);
-    if ev.is_none() {
-        log::debug!("notify socket: a line that is no event was dropped");
-    }
-    ev
+    buf.truncate(end);
+    String::from_utf8(buf).ok()
 }
 
 /// The app's listener while it runs.
@@ -487,7 +575,7 @@ struct NotifySocket {
 impl Global for NotifySocket {}
 
 /// Binds the socket in the app's Claude home ([`crate::claude::env`]) and
-/// drains its events into [`deliver`] on the UI thread. The bind (folder
+/// drains what arrives on the UI thread, events into [`deliver`]. The bind (folder
 /// checks, the lock beside the socket, probing a stale one) runs on the
 /// background executor, never on the UI thread. Without a home, or when
 /// the socket cannot be bound safely, logs and does nothing. A [`stop`]
@@ -537,7 +625,10 @@ pub fn start(cx: &mut App) {
             return;
         }
         while let Ok(ev) = rx.recv().await {
-            cx.update(|cx| deliver(cx, ev));
+            cx.update(|cx| match ev {
+                Incoming::Event(event) => deliver(cx, event),
+                Incoming::Show(asked) => show::answer(asked, cx),
+            });
         }
     })
     .detach();
@@ -610,7 +701,7 @@ mod tests {
     #[test]
     fn rate_drops_past_the_burst_and_refills() {
         let t0 = Instant::now();
-        let mut rate = Rate::new(t0);
+        let mut rate = Rate::new(EVENTS_PER_SEC, EVENT_BURST, t0);
         let burst = EVENT_BURST as usize;
         assert_eq!((0..burst).filter(|_| rate.take_at(t0)).count(), burst);
         assert!(!rate.take_at(t0), "the burst is spent");
@@ -661,9 +752,10 @@ mod tests {
         while got.is_none() && Instant::now() < deadline {
             send(&path, line("after").as_bytes());
             std::thread::sleep(Duration::from_millis(20));
-            while let Ok(ev) = rx.try_recv() {
-                if ev.session_id == "after" {
-                    got = Some(ev);
+            while let Ok(incoming) = rx.try_recv() {
+                match incoming {
+                    Incoming::Event(ev) if ev.session_id == "after" => got = Some(ev),
+                    _ => {}
                 }
             }
         }

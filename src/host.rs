@@ -2,10 +2,13 @@
 //! The shell installs a [`WindowHost`] at init ([`install`]); until then
 //! (or without one) every call here finds nothing and does nothing.
 
+use std::path::PathBuf;
+
 use gpui::{AnyWindowHandle, App, Global, Window};
 use kimbo_core::attention::Need;
 use kimbo_core::panes::PaneId;
 use kimbo_core::settings::SplitTarget;
+use kimbo_core::showing::Refusal;
 
 /// Something that happened in a tab or pane the user has not looked at
 /// since, least to most urgent (the order is the priority).
@@ -58,6 +61,9 @@ pub struct WindowHost {
     /// Runs a command beside a pane, as the target says; gives the window
     /// it opened in.
     pub open_lineage: fn(&mut App, PaneId, Vec<String>, SplitTarget) -> Option<AnyWindowHandle>,
+    /// Shows a file beside a pane because a program asked for it, without
+    /// giving it the keys or bringing anything to the front.
+    pub show_file: fn(&mut App, PaneId, PathBuf) -> Result<(), Refusal>,
     /// Ends every pane's process tree in every window.
     pub kill_all_panes: fn(&mut App),
     /// Opens Settings at About in the window, once its current update ends.
@@ -110,6 +116,11 @@ pub fn open_lineage(
     target: SplitTarget,
 ) -> Option<AnyWindowHandle> {
     get(cx).and_then(|h| (h.open_lineage)(cx, pane, command, target))
+}
+
+/// [`WindowHost::show_file`].
+pub fn show_file(cx: &mut App, pane: PaneId, path: PathBuf) -> Result<(), Refusal> {
+    get(cx).map_or(Err(Refusal::NoPane), |h| (h.show_file)(cx, pane, path))
 }
 
 /// [`WindowHost::kill_all_panes`].

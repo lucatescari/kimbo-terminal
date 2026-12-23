@@ -21,6 +21,7 @@ pub mod saved_run;
 pub mod session;
 pub mod session_record;
 pub mod settings;
+pub mod showing;
 pub mod tab_list;
 pub mod text;
 pub mod themes;

@@ -70,6 +70,7 @@ pub use hibernation::COMPRESS_BUSY_AFTER;
 pub use hibernation::HIBERNATE_HIDDEN_FOR;
 pub use hibernation::HIBERNATE_IDLE_FOR;
 pub use labels::DOT_REASON_MAX;
+pub(crate) use reading::OpenedBy;
 
 /// How often the working folder of the tab in front is read from its
 /// shell.
