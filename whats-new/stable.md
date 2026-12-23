@@ -2,6 +2,12 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.3.2
+Kimbo: I can hold the page while you type!
+
+- Type `kimbo show plan.md` and the file opens beside your terminal. Claude can do it too: Settings, Advanced has an instruction to copy for it.
+- Read any text file here, with line numbers. Right-click its name and choose "Read in Kimbo". In Claude, hold Shift for the right click.
+
 ## 2.3.1
 Kimbo: Looking for a setting? Just ask me!
 

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.3.2 - 2026-12-23
+
 ### Added
 
 - `kimbo show plan.md` shows a file beside the terminal you run it in, and Claude can use it too. Your keyboard stays in the terminal, no tab or window comes to the front, and a file you opened yourself is never replaced. It needs the command line tool: Settings, Advanced, Command line. There you can also copy an instruction for your `CLAUDE.md`, so Claude shows you a plan when it is ready.

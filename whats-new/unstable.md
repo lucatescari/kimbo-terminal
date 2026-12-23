@@ -20,6 +20,12 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.3.2
+Kimbo: I can hold the page while you type!
+
+- Type `kimbo show plan.md` and the file opens beside your terminal. Claude can do it too: Settings, Advanced has an instruction to copy for it.
+- Read any text file here, with line numbers. Right-click its name and choose "Read in Kimbo". In Claude, hold Shift for the right click.
+
 ## 2.3.1
 Kimbo: Looking for a setting? Just ask me!
 
