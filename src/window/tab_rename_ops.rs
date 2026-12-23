@@ -114,10 +114,7 @@ impl KimboWindow {
     ) {
         let focus = gpui::Focusable::focus_handle(rename.field.read(cx), cx);
         if focus.is_focused(window) {
-            if let Some(view) = self.tabs().active_view().cloned() {
-                let focus = view.read(cx).focus_handle().clone();
-                window.focus(&focus, cx);
-            }
+            self.focus_front(window, cx);
         }
         cx.notify();
     }

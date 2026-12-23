@@ -1,6 +1,6 @@
 //! The Markdown reader on the gpui test platform: a ⌘-click in the
-//! terminal opens it, the keys stay where they were, and closing it never
-//! closes a terminal.
+//! terminal opens it with the keys, it shares them with the panes, and
+//! closing it never closes a terminal.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -149,6 +149,19 @@ impl Shown {
         self.press(at, Modifiers::command());
     }
 
+    fn keys(&mut self, keys: &str) {
+        self.vcx.simulate_keystrokes(keys);
+        self.vcx.run_until_parked();
+    }
+
+    fn reader_has_keys(&mut self) -> bool {
+        let Some(reader) = self.reader() else {
+            return false;
+        };
+        self.vcx
+            .update(|window, cx| reader.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn terminal_has_keys(&mut self) -> bool {
         let view = self.terminal();
         self.vcx
@@ -175,12 +188,12 @@ fn path(shown: &mut Shown, reader: &Entity<ReaderView>) -> PathBuf {
 }
 
 #[gpui::test]
-async fn a_click_reads_the_file_and_leaves_the_keys(cx: &mut TestAppContext) {
+async fn a_click_reads_the_file_and_gives_it_the_keys(cx: &mut TestAppContext) {
     let home = install(cx);
     let mut shown = Shown::open(cx).await;
     let reader = shown.read_plan();
     assert_eq!(path(&mut shown, &reader), home.join("plan.md"));
-    assert!(shown.terminal_has_keys());
+    assert!(shown.reader_has_keys());
     assert_eq!(cx.opened_path(), None, "not in the default app too");
 }
 
@@ -189,15 +202,8 @@ async fn closing_the_reader_keeps_the_terminal(cx: &mut TestAppContext) {
     install(cx);
     let mut shown = Shown::open(cx).await;
     for key in ["escape", "cmd-w"] {
-        let reader = shown.read_plan();
-        shown.vcx.update(|window, cx| {
-            let focus = reader.focus_handle(cx);
-            window.focus(&focus, cx);
-        });
-        shown.vcx.run_until_parked();
-        assert!(!shown.terminal_has_keys());
-        shown.vcx.simulate_keystrokes(key);
-        shown.vcx.run_until_parked();
+        shown.read_plan();
+        shown.keys(key);
         assert!(shown.reader().is_none(), "{key} closes the reader");
         assert_eq!(shown.tabs(), 1, "{key} closes nothing else");
         assert!(shown.terminal_has_keys(), "after {key}");
@@ -210,9 +216,94 @@ async fn escape_in_the_terminal_leaves_the_reader(cx: &mut TestAppContext) {
     install(cx);
     let mut shown = Shown::open(cx).await;
     shown.read_plan();
-    shown.vcx.simulate_keystrokes("escape");
-    shown.vcx.run_until_parked();
+    shown.keys("cmd-left escape");
     assert!(shown.reader().is_some());
+}
+
+/// ⌘ and an arrow go through the panes and the reader, whose outline
+/// shows where the keys are.
+#[gpui::test]
+async fn the_reader_is_a_stop_beside_the_panes(cx: &mut TestAppContext) {
+    install(cx);
+    let mut shown = Shown::open(cx).await;
+    shown.read_plan();
+    let outlined = |t: &mut Shown| {
+        t.vcx.update(|window, _| window.refresh());
+        t.vcx.run_until_parked();
+        t.vcx.debug_bounds("reader-ring").is_some()
+    };
+    let dimmed = |t: &mut Shown| {
+        let view = t.terminal();
+        t.vcx.update(|_, cx| view.read(cx).is_dimmed())
+    };
+    cx.update(|cx| cx.set_reduce_motion(true));
+    assert!(outlined(&mut shown) && dimmed(&mut shown));
+
+    for (there, back) in [("cmd-left", "cmd-right"), ("cmd-up", "cmd-down")] {
+        shown.keys(there);
+        assert!(shown.terminal_has_keys(), "after {there}");
+        assert!(!outlined(&mut shown) && !dimmed(&mut shown));
+        shown.keys(back);
+        assert!(shown.reader_has_keys(), "after {back}");
+        assert!(outlined(&mut shown) && dimmed(&mut shown));
+    }
+
+    // A split starts a new terminal, which has the keys.
+    shown.keys("cmd-d");
+    assert!(shown.terminal_has_keys(), "after a split");
+    shown.keys("cmd-right");
+    assert!(shown.reader_has_keys(), "after the last pane");
+    shown.keys("cmd-right");
+    assert!(shown.terminal_has_keys(), "around");
+}
+
+/// What had the keys gets them back: after another tab, and after the
+/// palette, whose commands then go to it.
+#[gpui::test]
+async fn the_reader_gets_its_keys_back(cx: &mut TestAppContext) {
+    install(cx);
+    let mut shown = Shown::open(cx).await;
+    shown.read_plan();
+    let handle = shown.handle;
+    handle
+        .update(&mut shown.vcx, |root, window, cx| {
+            root.new_tab(window, cx);
+            assert!(root.terminal().is_some());
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    shown.vcx.run_until_parked();
+    assert!(shown.reader_has_keys(), "back in its tab");
+
+    shown.keys("cmd-k");
+    let palette = |t: &mut Shown| {
+        t.handle
+            .update(&mut t.vcx, |root, _, _| root.palette().is_some())
+            .unwrap()
+    };
+    assert!(palette(&mut shown), "the palette is open");
+    shown.vcx.simulate_input("close pane");
+    shown.keys("enter");
+    assert!(!palette(&mut shown));
+    assert!(shown.reader().is_none(), "Close pane closes the reader");
+    assert_eq!(shown.tabs(), 2);
+    assert!(shown.terminal_has_keys());
+}
+
+/// The file changing while the user types elsewhere takes no keys.
+#[gpui::test]
+async fn an_update_leaves_the_keys_in_the_terminal(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let mut shown = Shown::open(cx).await;
+    let reader = shown.read_plan();
+    shown.keys("cmd-left");
+    save(&home.join("plan.md"), "one\n");
+    shown.vcx.executor().advance_clock(Duration::from_secs(5));
+    shown.wait("the new version", |t| {
+        t.vcx
+            .update(|_, cx| reader.read(cx).document().unwrap().rows.len() == 1)
+    });
+    assert!(shown.terminal_has_keys());
 }
 
 #[gpui::test]

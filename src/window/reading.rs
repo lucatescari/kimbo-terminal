@@ -6,10 +6,11 @@ use gpui::prelude::*;
 use gpui::{
     deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, MouseButton, Window,
 };
-use kimbo_core::reading::{share_at, width};
+use kimbo_core::reading::{share_at, width, Stop};
 
 use crate::look::metrics::{PANE_DIVIDER, PANE_DIVIDER_HIT};
 use crate::look::{Look, TokenKey};
+use crate::panes::render::FocusRing;
 use crate::panes::PaneId;
 use crate::reader::{ReaderEvent, ReaderView};
 use crate::ui::Probe;
@@ -30,7 +31,7 @@ impl KimboWindow {
         self.tabs.reader()
     }
 
-    /// Shows `path` beside pane `pane`, whose keys stay where they are.
+    /// Shows `path` beside pane `pane` and gives it the keys.
     pub(super) fn read_document(
         &mut self,
         pane: PaneId,
@@ -61,6 +62,9 @@ impl KimboWindow {
             },
             cx,
         );
+        if ix == self.tabs.active() && !self.dialog_open() {
+            self.tabs.focus_reader(window, cx);
+        }
     }
 
     fn close_reader(
@@ -70,9 +74,9 @@ impl KimboWindow {
         cx: &mut Context<Self>,
     ) {
         let had_keys = view.read(cx).has_keys(window, cx);
-        self.tabs.close_reader(view);
+        self.tabs.close_reader(view, cx);
         if had_keys {
-            self.focus_terminal(window, cx);
+            self.focus_front(window, cx);
         }
         cx.notify();
     }
@@ -82,6 +86,7 @@ impl KimboWindow {
     pub(super) fn beside_reader(
         &self,
         panes: AnyElement,
+        ring: FocusRing,
         look: &Look,
         root: &Entity<Self>,
         window: &Window,
@@ -89,6 +94,20 @@ impl KimboWindow {
         let Some(reader) = self.tabs.reader().cloned() else {
             return panes;
         };
+        let pressed = root.clone();
+        let reader = div()
+            .relative()
+            .size_full()
+            // As in a pane: a press anywhere in it gives it the keys first.
+            .capture_any_mouse_down(move |_, window, cx| {
+                pressed.update(cx, |this, cx| {
+                    if !this.dialog_open() {
+                        this.tabs.focus_reader(window, cx);
+                    }
+                });
+            })
+            .child(reader)
+            .children(ring.over(Stop::Reader, "reader-ring".into(), look));
         let total = f32::from(window.viewport_size().width);
         let row = div().relative().flex_1().min_h_0().flex().child(panes);
         let Some(width) = width(total, self.reader_share) else {

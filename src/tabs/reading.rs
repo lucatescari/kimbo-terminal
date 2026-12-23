@@ -3,17 +3,82 @@
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Subscription};
+use gpui::{App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
+use kimbo_core::reading::{self, Stop};
 
-use super::{Tabs, TabsHost};
+use super::{Tab, Tabs, TabsHost};
+use crate::panes::PaneId;
 use crate::reader::{ReaderEvent, ReaderView};
 
 pub(super) struct Reader {
     view: Entity<ReaderView>,
+    /// It has the tab's keys, not the focused pane.
+    in_use: bool,
     _events: Subscription,
 }
 
+impl Tab {
+    /// What has the keys while the tab is in front.
+    pub(super) fn stop(&self) -> Stop {
+        match &self.reader {
+            Some(reader) if reader.in_use => Stop::Reader,
+            _ => Stop::Pane(self.panes.active()),
+        }
+    }
+
+    /// Makes `pane` the focused one, which also takes the keys from the
+    /// reader. False when it is not in the tab.
+    pub(super) fn focus(&mut self, pane: PaneId) -> bool {
+        if !self.panes.focus(pane) {
+            return false;
+        }
+        if let Some(reader) = &mut self.reader {
+            reader.in_use = false;
+        }
+        true
+    }
+
+    /// What ⌘ and an arrow go to.
+    pub(super) fn next_stop(&self, forward: bool) -> Option<Stop> {
+        if self.reader.is_some() {
+            reading::cycle(self.panes.tree(), self.stop(), forward)
+        } else {
+            self.panes.cycle(forward).map(Stop::Pane)
+        }
+    }
+}
+
 impl Tabs {
+    /// What has the keys in tab `ix`: a pane or the reader.
+    pub fn stop(&self, ix: usize) -> Stop {
+        self.tabs[ix].stop()
+    }
+
+    /// Gives the keys to the reader of the tab in front. Its find bar
+    /// keeps them when it has them.
+    pub(crate) fn focus_reader<H: TabsHost>(&mut self, window: &mut Window, cx: &mut Context<H>) {
+        let ix = self.active();
+        let Some(reader) = self.tabs.front_mut().and_then(|tab| tab.reader.as_mut()) else {
+            return;
+        };
+        reader.in_use = true;
+        let view = reader.view.clone();
+        self.dim_unfocused(ix, cx);
+        if !view.read(cx).has_keys(window, cx) {
+            window.focus(&view.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// The handle of what has the keys in the tab in front.
+    pub(crate) fn front_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let tab = self.tabs.front()?;
+        Some(match &tab.reader {
+            Some(reader) if reader.in_use => reader.view.focus_handle(cx),
+            _ => tab.panes.active_view().read(cx).focus_handle().clone(),
+        })
+    }
+
     /// The reader of the tab in front.
     pub fn reader(&self) -> Option<&Entity<ReaderView>> {
         if self.tabs.is_empty() {
@@ -42,6 +107,7 @@ impl Tabs {
             });
             tab.reader = Some(Reader {
                 view,
+                in_use: false,
                 _events: events,
             });
         }
@@ -50,11 +116,12 @@ impl Tabs {
     }
 
     /// Closes the reader `view`, whichever tab it is in.
-    pub(crate) fn close_reader(&mut self, view: &Entity<ReaderView>) {
+    pub(crate) fn close_reader(&mut self, view: &Entity<ReaderView>, cx: &mut App) {
         for ix in 0..self.tabs.len() {
             let reader = &mut self.tabs[ix].reader;
             if reader.as_ref().is_some_and(|r| r.view == *view) {
                 *reader = None;
+                self.dim_unfocused(ix, cx);
             }
         }
     }
