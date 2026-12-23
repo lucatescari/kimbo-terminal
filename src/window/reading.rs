@@ -98,6 +98,9 @@ impl KimboWindow {
         let reader = div()
             .relative()
             .size_full()
+            // Terminals may lie under it. Not in the reader itself: this
+            // element would lie under it then, and hear no press.
+            .occlude()
             // As in a pane: a press anywhere in it gives it the keys first.
             .capture_any_mouse_down(move |_, window, cx| {
                 pressed.update(cx, |this, cx| {
