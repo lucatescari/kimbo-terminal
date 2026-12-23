@@ -91,6 +91,20 @@ impl SettingsPage {
         })
     }
 
+    /// Words people search the page by that it does not show.
+    pub(super) fn words(self) -> &'static [&'static str] {
+        match self {
+            SettingsPage::Appearance => &["look", "design"],
+            SettingsPage::Font => &["text", "typeface"],
+            SettingsPage::Workspaces => &["projects", "folders"],
+            SettingsPage::Keybinds => &["keyboard", "shortcuts", "hotkeys"],
+            SettingsPage::Kimbo => &["mascot"],
+            SettingsPage::ClaudeCode => &["agent", "AI"],
+            SettingsPage::About => &["version", "updates"],
+            SettingsPage::General | SettingsPage::Advanced => &[],
+        }
+    }
+
     /// The parts of the description drawn in Geist Mono (Claude Code's
     /// `claude`, `~/.claude/` and `claude auth status`).
     pub fn description_code(self) -> &'static [&'static str] {

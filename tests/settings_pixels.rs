@@ -1835,9 +1835,81 @@ fn dialog_corners_are_rounded() {
     assert!(wrong.is_empty(), "square corners:\n{}", wrong.join("\n"));
 }
 
+/// Types into the search of the open Settings and draws the results.
+fn search_for(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    query: &str,
+) -> RgbaImage {
+    let view = settings_view(cx, window);
+    cx.update(|cx| {
+        let field = view.read(cx).search_field().clone();
+        field.update(cx, |field, cx| field.set_text(query, cx));
+    });
+    frame(cx, window)
+}
+
+/// The results stand inside the nav, over Close, the first one filled as
+/// the selected one. A click on it marks the setting on its page.
+fn search_results_and_the_mark() {
+    for_themes(
+        "search",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, before| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let start = frame(cx, window);
+            save_shot(&start, &format!("search-start-{slug}"));
+            let after = search_for(cx, window, "notif");
+            save_shot(&after, &format!("search-results-{slug}"));
+            let nav = bounds(window, "settings-nav");
+            let list = bounds(window, "settings-results");
+            assert!(inside(list, nav), "{slug}: {list:?} is in {nav:?}");
+            assert!(bottom(list) <= top(bounds(window, "settings-close")));
+            let chrome =
+                |x: f32, y: f32| composite(t.chrome, surface_of(t, px_at(&before, scale, x, y)));
+            let first = bounds(window, "settings-result-0");
+            let second = bounds(window, "settings-result-1");
+            let x = left(first) + 4.0;
+            assert_within(
+                px_at(&after, scale, x, centre_y(first)),
+                composite(t.hover, chrome(x, centre_y(first))),
+                1,
+                &format!("{slug}: the first result is selected"),
+            );
+            assert_within(
+                px_at(&after, scale, x, centre_y(second)),
+                chrome(x, centre_y(second)),
+                1,
+                &format!("{slug}: the second is not"),
+            );
+
+            let _ = search_for(cx, window, "crash");
+            click(cx, window, bounds(window, "settings-result-0").center());
+            let _ = frame(cx, window);
+            let marked = frame(cx, window);
+            save_shot(&marked, &format!("search-mark-{slug}"));
+            let mark = bounds(window, "settings-mark");
+            assert!(inside(mark, bounds(window, "settings-content")));
+            let surface = content_surface(&marked, scale);
+            let at_mark = px_at(&marked, scale, left(mark) + 4.0, centre_y(mark));
+            assert_within(
+                at_mark,
+                composite(t.hover, surface),
+                1,
+                &format!("{slug}: the mark's fill"),
+            );
+            assert_ne!(at_mark, surface, "{slug}: the mark can be seen");
+        },
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 26] = [
+    let tests: [(&str, fn()); 27] = [
+        ("search_results_and_the_mark", search_results_and_the_mark),
         ("dialog_corners_are_rounded", dialog_corners_are_rounded),
         (
             "select_shadow_falls_off_without_bands",

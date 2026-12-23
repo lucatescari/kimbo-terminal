@@ -8,8 +8,9 @@ use gpui::{div, px, App, Context, FocusHandle, SharedString, Window};
 use super::PageBody;
 use crate::look::{self, text, TokenKey};
 use crate::settings;
+use crate::settings_ui::index::Entry;
 use crate::settings_ui::setting::{Group, Row, Section, Setting};
-use crate::settings_ui::SettingsView;
+use crate::settings_ui::{SettingsPage, SettingsView};
 use crate::ui::{button, chips, switch, ButtonKind, Probe};
 use crate::updater::download::Progress;
 use crate::updater::state::{self as updater, UpdateUi};
@@ -17,14 +18,23 @@ use crate::updater::UpdateError;
 use crate::version;
 
 const TAGLINE: &str = "A fast, themeable terminal with a brain.";
-const CHANNEL: Setting = Setting::new("Update channel", "");
-const UPDATES: Setting = Setting::new("Updates", "");
-const AUTO_UPDATE: Setting = Setting::new("Auto-update", "");
+const CHANNEL: Setting =
+    Setting::new("Update channel", "").words(&["unstable", "stable", "beta", "preview"]);
+const UPDATES: Setting = Setting::new("Updates", "").words(&["upgrade", "version", "check"]);
+const AUTO_UPDATE: Setting = Setting::new("Auto-update", "").words(&["automatic", "upgrade"]);
 const UNSTABLE_NOTE: &str = "Unstable builds are preview releases and may be rough.";
-const RELEASES: Setting = Setting::new("Releases", "");
+const RELEASES: Setting = Setting::new("Releases", "").words(&[
+    "reinstall",
+    "whats new",
+    "what's new",
+    "notes",
+    "downgrade",
+]);
 
 const UPDATES_GROUP: Group = Group::new("Updates", &[&CHANNEL, &UPDATES, &AUTO_UPDATE, &RELEASES]);
 const LINKS_GROUP: Group = Group::new("Links", &[]);
+
+pub(super) const GROUPS: &[Group] = &[UPDATES_GROUP, LINKS_GROUP];
 const PROGRESS_WIDTH: f32 = 120.0;
 const PROGRESS_HEIGHT: f32 = 4.0;
 const CONTROLS_GAP: f32 = 8.0;
@@ -169,6 +179,16 @@ impl About {
             ))
             .into_any_element()
     }
+}
+
+/// The links, which their section holds.
+pub(super) fn links() -> Vec<Entry> {
+    LINKS
+        .iter()
+        .map(|(label, ..)| {
+            Entry::within(SettingsPage::About, LINKS_GROUP.label, *label, &["website"])
+        })
+        .collect()
 }
 
 impl PageBody for About {

@@ -20,14 +20,19 @@ use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{switch, NumberField, NumberFieldEvent, Select, SelectEvent};
 
-const FAMILY: Setting = Setting::new("Terminal font", "");
-const SIZE: Setting = Setting::new("Size", "12–20px works well on retina displays.");
-const LINE_HEIGHT_LABEL: Setting = Setting::new("Line height", "");
-const LIGATURES: Setting = Setting::new("Enable ligatures", "Renders →, =>, ≠, etc. as glyphs.");
+const FAMILY: Setting = Setting::new("Terminal font", "").words(&["typeface", "monospace"]);
+const SIZE: Setting = Setting::new("Size", "12–20px works well on retina displays.")
+    .words(&["text", "zoom", "bigger", "smaller"]);
+const LINE_HEIGHT_LABEL: Setting = Setting::new("Line height", "").words(&["spacing"]);
+const LIGATURES: Setting = Setting::new("Enable ligatures", "Renders →, =>, ≠, etc. as glyphs.")
+    .words(&["arrows", "symbols"]);
 
 const FAMILY_GROUP: Group = Group::new("Family", &[&FAMILY, &SIZE, &LINE_HEIGHT_LABEL]);
 const RENDERING_GROUP: Group = Group::new("Rendering", &[&LIGATURES]);
-const PREVIEW_GROUP: Group = Group::new("Preview", &[]);
+const PREVIEW_GROUP: Group =
+    Group::new("Preview", &[]).holding(&[Setting::new("Preview", "").words(&["sample"])]);
+
+pub(super) const GROUPS: &[Group] = &[FAMILY_GROUP, RENDERING_GROUP, PREVIEW_GROUP];
 
 /// Kimbo 1's font list after Geist Mono, offered when installed or bundled.
 const TODAYS_FAMILIES: [&str; 12] = [

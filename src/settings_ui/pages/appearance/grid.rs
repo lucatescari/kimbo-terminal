@@ -27,8 +27,8 @@ use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};
 use crate::themes::preview::PreviewColors;
 use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
-use crate::ui::selectable_card;
-use crate::ui::{context, swallow_mouse, Select, SelectEvent, BUTTON_CONTEXT};
+use crate::ui::{context, Select, SelectEvent, BUTTON_CONTEXT};
+use crate::ui::{search_box, selectable_card};
 
 /// The grid's label, and its radio group's name.
 pub(super) const THEME: &str = "Theme";
@@ -52,10 +52,6 @@ pub(super) const UNINSTALL_ARM: Duration = Duration::from_secs(3);
 // The board's toolbar.
 const TOOLBAR_GAP: f32 = 8.0;
 const TOOLBAR_PAD_BOTTOM: f32 = 16.0;
-const SEARCH_HEIGHT: f32 = 36.0;
-const SEARCH_PAD_X: f32 = 14.0;
-const SEARCH_GAP: f32 = 10.0;
-const SEARCH_ICON: f32 = 16.0;
 
 // The board's theme card.
 pub(in crate::settings_ui::pages) const GRID_COLUMNS: u16 = 3;
@@ -325,49 +321,13 @@ impl Grid {
         div()
             .flex()
             .flex_col()
-            .child(self.toolbar(&query, &look, cx))
+            .child(self.toolbar(cx))
             .child(grid)
             .into_any_element()
     }
 
-    fn toolbar(&self, query: &str, look: &Look, cx: &App) -> impl IntoElement {
-        let field = self.search.clone();
-        let focus = self.search.read(cx).focus_handle(cx);
-        let search = swallow_mouse(
-            div()
-                .id("theme-search")
-                .debug_selector(|| "theme-search".into())
-                .role(Role::TextInput)
-                .aria_label(SEARCH_LABEL)
-                .aria_value(SharedString::from(query.to_string()))
-                .aria_placeholder(SEARCH_PLACEHOLDER)
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .h(px(SEARCH_HEIGHT))
-                .px(px(SEARCH_PAD_X))
-                .gap(px(SEARCH_GAP))
-                .rounded(px(RADIUS_PILL))
-                .bg(look.color(TokenKey::Raised))
-                .border(px(LINE))
-                .border_color(look.color(TokenKey::Line))
-                // A press on the padding or the icon puts the caret in.
-                .on_any_mouse_down(move |_, window, cx| window.focus(&focus, cx))
-                .child(icon(
-                    Icon::Search,
-                    px(SEARCH_ICON),
-                    look.color(TokenKey::Fg3),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(field),
-                ),
-        );
+    fn toolbar(&self, cx: &App) -> impl IntoElement {
+        let search = search_box("theme-search", SEARCH_LABEL, &self.search, cx).flex_1();
         div()
             .flex()
             .items_center()

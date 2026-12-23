@@ -4,8 +4,9 @@
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Context, Role};
 
+use super::index::Place;
 use super::setting::Section;
-use super::SettingsView;
+use super::{pages, SettingsView};
 use crate::look::metrics::{SETTINGS_NAV_WIDTH, SETTINGS_ROW_STACK_BELOW};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
@@ -23,34 +24,10 @@ pub fn row_selector(ix: usize) -> String {
 }
 
 impl SettingsView {
-    pub(super) fn content(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look::current(cx).clone();
-        let stacked = rows_stack(width);
-        let density = settings::current(cx).prefs.density;
+    /// The page's heading and the line under it.
+    fn heading(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let look = look::current(cx);
         let title = self.page.title();
-        self.heading_shown = title.into();
-        let mut row_ix = 0;
-        let sections: Vec<_> = self
-            .body
-            .sections(cx)
-            .into_iter()
-            .map(Section::parts)
-            .collect();
-        self.rows_shown = sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .map(|r| {
-                let description = match (&r.description, &r.code) {
-                    (Some(d), Some(c)) => Some(format!("{d}{c}").into()),
-                    (d, c) => d.clone().or_else(|| c.clone()),
-                };
-                (r.title.clone(), description)
-            })
-            .collect();
-        self.sections_shown = sections
-            .iter()
-            .filter_map(|s| s.label.map(Into::into))
-            .collect();
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             text::heading(div())
@@ -87,6 +64,43 @@ impl SettingsView {
             );
         }
         children.push(div().h(px(DESCRIPTION_MARGIN_BOTTOM)).into_any_element());
+        children
+    }
+
+    pub(super) fn content(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let stacked = rows_stack(width);
+        let density = settings::current(cx).prefs.density;
+        self.heading_shown = self.page.title().into();
+        let mut row_ix = 0;
+        let sections: Vec<_> = self
+            .body
+            .sections(cx)
+            .into_iter()
+            .map(Section::parts)
+            .collect();
+        self.rows_shown = sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .map(|r| {
+                let description = match (&r.description, &r.code) {
+                    (Some(d), Some(c)) => Some(format!("{d}{c}").into()),
+                    (d, c) => d.clone().or_else(|| c.clone()),
+                };
+                (r.title.into(), description)
+            })
+            .collect();
+        self.sections_shown = sections
+            .iter()
+            .filter_map(|s| s.label.map(Into::into))
+            .collect();
+        debug_assert!(
+            sections
+                .iter()
+                .filter_map(|section| section.label)
+                .eq(pages::groups(self.page).iter().map(|group| group.label)),
+            "a page draws exactly the groups it declares"
+        );
+        let mut children = self.heading(cx);
         for (s, section) in sections.into_iter().enumerate() {
             let count = section.rows.len();
             let mut el = div()
@@ -94,27 +108,30 @@ impl SettingsView {
                 .flex_col()
                 .when(s > 0, |el| el.mt(px(SECTION_GAP)));
             if let Some(label) = section.label {
-                el = el.child(section_label(label));
+                el = el.child(self.marked(Place::Section(label), section_label(label), cx));
             }
             if let Some(body) = section.body {
                 el = el.child(body);
             }
+            for (name, item) in section.items {
+                el = el.child(self.marked(Place::Row(name), item, cx));
+            }
             for (r, row) in section.rows.into_iter().enumerate() {
                 let ix = row_ix;
                 row_ix += 1;
-                el = el.child(
-                    settings_row_code(
-                        row.title,
-                        row.description,
-                        row.code,
-                        row.control,
-                        r + 1 == count,
-                        density,
-                        stacked,
-                    )
-                    .debug_selector(move || row_selector(ix))
-                    .probe(row_selector(ix)),
-                );
+                let place = Place::Row(row.title);
+                let drawn = settings_row_code(
+                    row.title,
+                    row.description,
+                    row.code,
+                    row.control,
+                    r + 1 == count,
+                    density,
+                    stacked,
+                )
+                .debug_selector(move || row_selector(ix))
+                .probe(row_selector(ix));
+                el = el.child(self.marked(place, drawn, cx));
             }
             if let Some(footer) = section.footer {
                 el = el.child(footer);

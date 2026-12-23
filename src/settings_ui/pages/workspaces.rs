@@ -21,10 +21,17 @@ use crate::settings_ui::setting::{Group, Row, Section, Setting};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, density_row_pad, icon_button, switch, ButtonKind};
 
-const AUTO_DETECT: Setting = Setting::new("Auto-detect projects", "");
+const AUTO_DETECT: Setting =
+    Setting::new("Auto-detect projects", "").words(&["git", "repositories", "folders"]);
 
 const DETECTION_GROUP: Group = Group::new("Auto-detection", &[&AUTO_DETECT]);
-const SCAN_GROUP: Group = Group::new("Scan directories", &[]);
+const SCAN_GROUP: Group = Group::new("Scan directories", &[]).holding(&[Setting::new(
+    "Scan directories",
+    "The folders Kimbo looks for projects in.",
+)
+.words(&["add", "folder", "projects"])]);
+
+pub(super) const GROUPS: &[Group] = &[DETECTION_GROUP, SCAN_GROUP];
 const ADD: &str = "Add directory";
 const EMPTY: &str = "No scan directories.";
 /// The Move up / Move down buttons.

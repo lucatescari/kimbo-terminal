@@ -17,7 +17,8 @@ pub use font::font_choices;
 
 use gpui::{App, Context, FocusHandle, SharedString, Window};
 
-use super::setting::Section;
+use super::index::Entry;
+use super::setting::{Group, Section};
 use super::{SettingsPage, SettingsView};
 
 /// What a page holds: its controls (views that keep state, such as a
@@ -47,6 +48,36 @@ pub trait PageBody {
     /// headless renderer has no text to read back).
     fn value_shown(&self, _label: &str, _cx: &App) -> Option<String> {
         None
+    }
+}
+
+/// The groups `page` draws, in order.
+pub(super) fn groups(page: SettingsPage) -> Vec<Group> {
+    match page {
+        SettingsPage::General => general::GROUPS.to_vec(),
+        SettingsPage::Appearance => appearance::GROUPS.to_vec(),
+        SettingsPage::Font => font::GROUPS.to_vec(),
+        SettingsPage::Workspaces => workspaces::GROUPS.to_vec(),
+        SettingsPage::Keybinds => keybinds::groups(),
+        SettingsPage::Kimbo => kimbo::GROUPS.to_vec(),
+        SettingsPage::ClaudeCode => claude::GROUPS.to_vec(),
+        SettingsPage::Advanced => advanced::GROUPS.to_vec(),
+        SettingsPage::About => about::GROUPS.to_vec(),
+    }
+}
+
+/// What `page` offers from a list kept elsewhere, besides its groups.
+pub(super) fn listed(page: SettingsPage, cx: &App) -> Vec<Entry> {
+    match page {
+        SettingsPage::Appearance => appearance::themes(cx),
+        SettingsPage::Keybinds => keybinds::actions(),
+        SettingsPage::About => about::links(),
+        SettingsPage::General
+        | SettingsPage::Font
+        | SettingsPage::Workspaces
+        | SettingsPage::Kimbo
+        | SettingsPage::ClaudeCode
+        | SettingsPage::Advanced => Vec::new(),
     }
 }
 
