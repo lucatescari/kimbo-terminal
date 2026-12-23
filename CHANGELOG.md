@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- After a click into a Markdown page, ⌘ with an arrow key goes back to the terminal again, and the outline shows that the page is active.
+
 ## 2.3.1 - 2026-12-23
 
 ### Added

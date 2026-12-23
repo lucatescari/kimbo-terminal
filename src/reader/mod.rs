@@ -604,9 +604,8 @@ impl Render for ReaderView {
             .debug_selector(|| "reader".into())
             .role(gpui::Role::Document)
             .aria_label(label)
-            // Terminals may lie under it. A release goes on to them: it may
-            // end a selection that was dragged over here.
-            .occlude()
+            // A release goes on to the terminals: it may end a selection that
+            // was dragged over here.
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .track_focus(&self.whole);

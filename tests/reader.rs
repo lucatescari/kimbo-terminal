@@ -257,6 +257,26 @@ async fn the_reader_is_a_stop_beside_the_panes(cx: &mut TestAppContext) {
     assert!(shown.terminal_has_keys(), "around");
 }
 
+/// A click moves the keys as the arrows do: the outline follows, and the
+/// next arrow starts from there.
+#[gpui::test]
+async fn a_click_in_the_reader_makes_it_the_stop(cx: &mut TestAppContext) {
+    install(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut shown = Shown::open(cx).await;
+    shown.read_plan();
+    shown.keys("cmd-left");
+    assert!(shown.terminal_has_keys());
+    let at = shown.row(0) + point(px(200.0), px(0.0));
+    shown.press(at, Modifiers::none());
+    assert!(shown.reader_has_keys(), "after the click");
+    shown.vcx.update(|window, _| window.refresh());
+    shown.vcx.run_until_parked();
+    assert!(shown.vcx.debug_bounds("reader-ring").is_some(), "outlined");
+    shown.keys("cmd-left");
+    assert!(shown.terminal_has_keys(), "back to the pane");
+}
+
 /// What had the keys gets them back: after another tab, and after the
 /// palette, whose commands then go to it.
 #[gpui::test]
