@@ -2,6 +2,11 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.3.3
+Kimbo: Picking up where you left off works again!
+
+- After a restart, click the message about your Claude sessions to resume them. That click used to crash Kimbo.
+
 ## 2.3.2
 Kimbo: I can hold the page while you type!
 

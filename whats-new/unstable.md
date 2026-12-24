@@ -20,6 +20,11 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.3.3
+Kimbo: Picking up where you left off works again!
+
+- After a restart, click the message about your Claude sessions to resume them. That click used to crash Kimbo.
+
 ## 2.3.2
 Kimbo: I can hold the page while you type!
 
