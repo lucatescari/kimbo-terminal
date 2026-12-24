@@ -27,7 +27,8 @@ pub enum ToastKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ToastId(pub u64);
 
-/// What a click on a toast runs.
+/// What a click on a toast runs, once the update of the view that shows it
+/// is over: it may update that view.
 pub type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]

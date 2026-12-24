@@ -147,8 +147,10 @@ pub(crate) fn toast_layer<V: 'static>(
                 .when(!leaving, |el| {
                     el.cursor(crate::ui::cursor::control(false))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(f) = &on_click {
-                                f(window, cx);
+                            // The view that shows the toast is being
+                            // updated here, and an action may update it.
+                            if let Some(f) = on_click.clone() {
+                                window.defer(cx, move |window, cx| f(window, cx));
                             }
                             dismiss(this, id, cx);
                         }))
