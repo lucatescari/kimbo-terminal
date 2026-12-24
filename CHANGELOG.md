@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.3.3 - 2026-12-24
+
 ### Fixed
 
 - Kimbo no longer crashes when you click the message that offers to resume your Claude sessions after a restart.
