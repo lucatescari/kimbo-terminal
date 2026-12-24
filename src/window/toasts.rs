@@ -37,15 +37,10 @@ impl KimboWindow {
             .detail("Enable Kimbo shell integration in Settings to use prompt jumps.")
             .duration(Duration::from_secs(4))
             .on_click(move |window, cx| {
-                // The click runs inside this window's own listener: open
-                // Settings once that update ends.
-                let this = this.clone();
-                window.defer(cx, move |window, cx| {
-                    this.update(cx, |this, cx| {
-                        this.open_settings(Some(SettingsPage::Kimbo), window, cx)
-                    })
-                    .ok();
-                });
+                this.update(cx, |this, cx| {
+                    this.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                })
+                .ok();
             });
         self.show_toast(toast, cx);
     }

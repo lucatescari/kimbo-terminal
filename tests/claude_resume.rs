@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use kimbo::claude::monitor::ClaudeMonitor;
 use kimbo::data::DataPaths;
 use kimbo::engine::conformance::row_text;
@@ -278,6 +278,29 @@ async fn all_sessions_of_the_window_resume_at_once(cx: &mut TestAppContext) {
     assert!(handle
         .update(&mut vcx, |root, _, cx| root.tabs().resumable(cx).is_empty())
         .unwrap());
+}
+
+/// A click on the offer runs inside an update of the window, unlike the
+/// command: it must still start every session.
+#[gpui::test]
+async fn a_click_on_the_offer_resumes_all_sessions(cx: &mut TestAppContext) {
+    let root = root("click");
+    let work = root.join("work");
+    save(&root, split(leaf(&work, Some(ONE)), leaf(&work, Some(TWO))));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    wait_idle(&mut vcx, handle, 2);
+    let id = handle
+        .update(&mut vcx, |root, _, _| root.toasts()[0].id)
+        .unwrap();
+    let selector: &'static str = Box::leak(format!("toast-{}", id.0).into_boxed_str());
+    let offer = vcx.debug_bounds(selector).expect("the offer is drawn");
+    vcx.simulate_click(offer.center(), Modifiers::none());
+    wait(&mut vcx, "both panes run Claude", |vcx| {
+        let shown = panes(vcx, handle);
+        shown
+            .iter()
+            .all(|(_, view)| text(vcx, view).contains("in work"))
+    });
 }
 
 /// No offer and no command for an id that is none, or a folder that is gone.
