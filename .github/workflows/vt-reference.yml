@@ -35,7 +35,7 @@ jobs:
       # Keep in step with rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
         with:
-          toolchain: 1.100.0
+          toolchain: 1.101.0
           components: clippy, rustfmt
 
       # Ghostty vt-1.0.2 requires Zig 0.17.x (build.zig.zon

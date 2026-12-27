@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use minisign::{KeyPair, SecretKeyBox};
+use minisign::{KeyAlgorithm, KeyPair, SecretKeyBox};
 
 const UNTRUSTED: &str = "signature from tauri secret key";
 
@@ -77,7 +77,8 @@ fn sign(key: &Path, file: &Path, version: &str) -> Result<(), String> {
 }
 
 fn generate(out: &Path, password: &str) -> Result<(), String> {
-    let kp = KeyPair::generate_encrypted_keypair(Some(password.to_string()))
+    // Not the default: the updaters only read Ed25519 keys and signatures.
+    let kp = KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(password.to_string()))
         .map_err(|e| format!("cannot make a key: {e}"))?;
     let sk = kp.sk.to_box(None).map_err(|e| e.to_string())?.to_string();
     let pk = kp.pk.to_box().map_err(|e| e.to_string())?.to_string();
