@@ -9,8 +9,8 @@ publish = false
 description = "Signs Kimbo's update tarball for the updater, and makes throwaway keys for dry runs"
 
 [dependencies]
-minisign = "0.7"
-base64 = "0.22"
+minisign = "0.11"
+base64 = "0.23"
 minisign-verify = "0.3"
 
 [dev-dependencies]

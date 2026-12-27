@@ -2,5 +2,5 @@
 # stabilised in 1.100). Keep this in step with the toolchain in the
 # `kimbo (macos)` CI job.
 [toolchain]
-channel = "1.100.0"
+channel = "1.101.0"
 components = ["clippy", "rustfmt"]
